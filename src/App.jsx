@@ -5,7 +5,9 @@ import BottomNav from "./components/BottomNav";
 import VocabLookup from "./components/VocabLookup";
 import QuickVocabDrawer from "./components/QuickVocabDrawer";
 import SettingsModal from "./components/SettingsModal";
+import AuthModal from "./components/AuthModal";
 import PointerEffects from "./components/PointerEffects";
+import { useAuth } from "./context/AuthContext";
 import { getVocabHistory } from "./services/storage";
 import {
   getPracticeProgress,
@@ -18,6 +20,7 @@ const HistoryList = lazy(() => import("./components/HistoryList"));
 const PracticeHub = lazy(() => import("./components/practice/PracticeHub"));
 const SpeakingHub = lazy(() => import("./components/practice/SpeakingHub"));
 const ChatPractice = lazy(() => import("./components/ChatPractice"));
+const AdminDashboard = lazy(() => import("./components/AdminDashboard"));
 
 function TabLoadingFallback() {
   return (
@@ -29,6 +32,7 @@ function TabLoadingFallback() {
 }
 
 export default function App() {
+  const { isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState("vocab");
   const [historyCount, setHistoryCount] = useState(() => getVocabHistory().length);
   const [streakCount, setStreakCount] = useState(() =>
@@ -41,6 +45,13 @@ export default function App() {
     getPrepCompletedCount(getPracticeProgress())
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeTab === "admin" && !isAdmin) {
+      setActiveTab("vocab");
+    }
+  }, [activeTab, isAdmin]);
 
   const refreshHistoryCount = () => {
     const history = getVocabHistory();
@@ -108,12 +119,15 @@ export default function App() {
         practiceClearedCount={practiceClearedCount}
         prepDoneCount={prepDoneCount}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
       />
 
       {/* Mobile Top Header (visible only on mobile) */}
       <Header
         streakCount={streakCount}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onSelectTab={setActiveTab}
       />
 
       {/* Main Content Area */}
@@ -147,6 +161,8 @@ export default function App() {
             {activeTab === "speaking" && <SpeakingHub />}
 
             {activeTab === "chat" && <ChatPractice />}
+
+            {activeTab === "admin" && isAdmin && <AdminDashboard />}
           </Suspense>
         </div>
       </main>
@@ -165,10 +181,14 @@ export default function App() {
         historyCount={historyCount}
       />
 
-      {/* Settings Modal & Optional Pointer Effects Module */}
+      {/* Settings Modal, Auth Modal & Optional Pointer Effects Module */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+      />
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
       />
       <PointerEffects />
     </div>

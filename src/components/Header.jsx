@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Sun, Moon, Coffee, Flame, Settings } from 'lucide-react';
+import { Sun, Moon, Coffee, Flame, Settings, LogIn, LogOut, ShieldCheck } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
+import { useAuth } from '../context/AuthContext';
 
-export default function Header({ streakCount = 0, onOpenSettings }) {
+export default function Header({ streakCount = 0, onOpenSettings, onOpenAuth, onSelectTab }) {
+  const { user, profile, isAdmin, isAuthenticated, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
 
   useEffect(() => {
     setCurrentTheme(getAppTheme());
@@ -24,9 +27,11 @@ export default function Header({ streakCount = 0, onOpenSettings }) {
     setAppTheme(next);
   };
 
+  const initial = (profile?.display_name || user?.email || 'P').charAt(0).toUpperCase();
+
   return (
     <header className="lg:hidden sticky top-0 z-40 w-full theme-bg-sidebar px-4 py-3 border-b theme-border shadow-sm transition-colors">
-      <div className="max-w-md mx-auto flex items-center justify-between">
+      <div className="max-w-md mx-auto flex items-center justify-between relative">
         {/* Brand Logo & Tagline */}
         <div className="flex items-center space-x-3">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] flex items-center justify-center font-extrabold text-white text-base shadow-sm">
@@ -48,10 +53,10 @@ export default function Header({ streakCount = 0, onOpenSettings }) {
           </div>
         </div>
 
-        {/* Action Controls: Daily Streak & Quick Theme Toggle */}
-        <div className="flex items-center space-x-2">
+        {/* Action Controls: Daily Streak, Theme Toggle, Settings & Account */}
+        <div className="flex items-center space-x-1.5">
           <div
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-500/15 text-amber-600 border border-amber-500/30 text-xs font-extrabold"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-amber-500/15 text-amber-600 border border-amber-500/30 text-xs font-extrabold"
             title="Daily Streak Latihan"
           >
             <Flame className={`w-3.5 h-3.5 text-amber-500 fill-amber-500 ${streakCount > 0 ? 'animate-flame-flicker' : ''}`} />
@@ -79,7 +84,76 @@ export default function Header({ streakCount = 0, onOpenSettings }) {
           >
             <Settings className="w-4 h-4 text-[#5842f5]" />
           </button>
+
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => setShowProfileMenu((v) => !v)}
+              aria-label="Menu akun"
+              title={`${profile?.display_name || user?.email} (${isAdmin ? 'Admin' : 'Pelajar'})`}
+              className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] text-white font-black text-xs flex items-center justify-center shadow-xs cursor-pointer"
+            >
+              {initial}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.()}
+              aria-label="Masuk atau Daftar"
+              title="Masuk untuk sinkronisasi cloud"
+              className="p-2 rounded-xl bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/30 transition active:scale-90 flex items-center justify-center cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+            </button>
+          )}
         </div>
+
+        {/* Mobile Profile Popover */}
+        {isAuthenticated && showProfileMenu && (
+          <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl theme-bg-card border theme-border shadow-xl p-3 space-y-2 z-50">
+            <div className="pb-2 border-b theme-border-subtle">
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-extrabold theme-text-main truncate">
+                  {profile?.display_name || 'Pelajar'}
+                </p>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
+                    isAdmin ? 'bg-[#5842f5] text-white' : 'bg-emerald-500/15 text-emerald-600'
+                  }`}
+                >
+                  {isAdmin ? 'Admin' : 'Pelajar'}
+                </span>
+              </div>
+              <p className="text-[10.5px] theme-text-muted truncate">{user?.email}</p>
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileMenu(false);
+                  onSelectTab?.('admin');
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#5842f5]/12 text-[#5842f5] text-xs font-extrabold cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Buka Dashboard Admin</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowProfileMenu(false);
+                signOut();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl theme-bg-subtle text-rose-600 text-xs font-bold cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

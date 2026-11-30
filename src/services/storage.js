@@ -427,11 +427,40 @@ export const saveVocabItem = (item, fallbackText = '') => {
   }
 };
 
+export const replaceVocabHistory = (items = []) => {
+  try {
+    const safeList = Array.isArray(items) ? items : [];
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(safeList));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ranglish_history_changed', {
+          detail: { items: safeList, source: 'cloud_sync' },
+        })
+      );
+    }
+    return safeList;
+  } catch (err) {
+    console.error('Error replacing vocab history:', err);
+    return [];
+  }
+};
+
 export const deleteVocabItem = (id) => {
   try {
     const history = getVocabHistory();
+    const deleted = history.find((h) => h.id === id);
+    const wordKey = deleted
+      ? String(deleted.teks_asli || deleted.word || '').trim().toLowerCase()
+      : null;
     const updated = history.filter((h) => h.id !== id);
     localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ranglish_history_changed', {
+          detail: { items: updated, action: 'delete', wordKey },
+        })
+      );
+    }
     return updated;
   } catch (err) {
     console.error('Error deleting vocab item:', err);
@@ -442,6 +471,13 @@ export const deleteVocabItem = (id) => {
 export const clearVocabHistory = () => {
   try {
     localStorage.removeItem(HISTORY_KEY);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('ranglish_history_changed', {
+          detail: { items: [], action: 'clear' },
+        })
+      );
+    }
   } catch (err) {
     console.error('Error clearing history:', err);
   }
