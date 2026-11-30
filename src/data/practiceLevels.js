@@ -1,3 +1,8 @@
+import {
+  EXTENDED_PRACTICE_STAGES,
+  EXTENDED_PRACTICE_LEVELS,
+} from './practiceLevelsExtended.js';
+
 export const PRACTICE_STAGES = [
   {
     id: 'stage-1',
@@ -15,9 +20,10 @@ export const PRACTICE_STAGES = [
     tierLabel: 'EXPLORER',
     levelRange: [6, 10],
   },
+  ...EXTENDED_PRACTICE_STAGES,
 ];
 
-export const PRACTICE_LEVELS = [
+const CORE_PRACTICE_LEVELS = [
   {
     id: 1,
     stageId: 'stage-1',
@@ -1228,4 +1234,9 @@ export const PRACTICE_LEVELS = [
       targetWords: ['trust', 'boundary', 'supportive', 'on the same page', 'as long as'],
     },
   },
+];
+
+export const PRACTICE_LEVELS = [
+  ...CORE_PRACTICE_LEVELS,
+  ...EXTENDED_PRACTICE_LEVELS,
 ];

@@ -25,10 +25,10 @@ export default function SpeakingHub() {
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/10 text-indigo-600 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
             <Mic className="w-3.5 h-3.5" />
-            <span>Speaking · Metode PREP</span>
+            <span>Speaking · PREP Method</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold theme-text-main tracking-tight">
-            Latihan Opini Spontan
+            Statement Response Practice
           </h1>
           <p className="text-xs sm:text-sm theme-text-muted font-medium mt-0.5">
             Latih menjawab statement Agree / Disagree pakai rumus PREP (Point · Reason · Example · Point).

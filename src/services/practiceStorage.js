@@ -1,4 +1,5 @@
 const PRACTICE_STORAGE_KEY = 'ranglish_practice_progress';
+export const TOTAL_PRACTICE_LEVELS = 50;
 
 const DEFAULT_PROGRESS = {
   levels: {},
@@ -43,15 +44,30 @@ export const getPracticeProgress = () => {
   }
 };
 
-const savePracticeProgress = (progress) => {
+const savePracticeProgress = (progress, source = 'local') => {
   try {
     localStorage.setItem(PRACTICE_STORAGE_KEY, JSON.stringify(progress));
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('ranglish_practice_changed', { detail: progress }));
+      window.dispatchEvent(
+        new CustomEvent('ranglish_practice_changed', {
+          detail: { progress, source },
+        })
+      );
     }
   } catch (err) {
     console.error('Error saving practice progress:', err);
   }
+};
+
+export const replacePracticeProgress = (progress) => {
+  const normalized = {
+    levels: progress?.levels && typeof progress.levels === 'object' ? progress.levels : {},
+    prep: progress?.prep && typeof progress.prep === 'object' ? progress.prep : {},
+    streak: typeof progress?.streak === 'number' ? progress.streak : 0,
+    lastActiveDate: progress?.lastActiveDate || null,
+  };
+  savePracticeProgress(normalized, 'cloud_sync');
+  return normalized;
 };
 
 /**
@@ -78,7 +94,10 @@ export const getClearedCount = (progress = getPracticeProgress()) => {
   return Object.values(levels).filter((entry) => entry?.passed).length;
 };
 
-export const getNextUnlockedLevelId = (progress = getPracticeProgress(), totalLevels = 10) => {
+export const getNextUnlockedLevelId = (
+  progress = getPracticeProgress(),
+  totalLevels = TOTAL_PRACTICE_LEVELS
+) => {
   for (let id = 1; id <= totalLevels; id++) {
     const entry = progress?.levels?.[String(id)];
     if (!entry?.passed && isLevelUnlocked(id, progress)) {

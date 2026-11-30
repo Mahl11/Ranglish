@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lock, Check, Star, Flame, Play, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Lock, Check, Star, Flame, Play, Sparkles, ChevronDown } from 'lucide-react';
 import { isLevelUnlocked, getClearedCount, getEffectiveStreak } from '../../services/practiceStorage';
 
 export default function LearningLadder({
@@ -19,6 +19,51 @@ export default function LearningLadder({
   const activeLevel =
     levels.find((lvl) => isLevelUnlocked(lvl.id, progress) && !progress?.levels?.[String(lvl.id)]?.passed) ||
     levels[levels.length - 1];
+
+  const [expandedStages, setExpandedStages] = useState(() => {
+    const activeStageIdx = stages.findIndex((s) => s.id === activeLevel?.stageId);
+    const initial = {};
+    if (activeStageIdx >= 0) {
+      initial[stages[activeStageIdx].id] = true;
+      if (stages[activeStageIdx + 1]) {
+        initial[stages[activeStageIdx + 1].id] = true;
+      }
+    } else if (stages[0]) {
+      initial[stages[0].id] = true;
+    }
+    return initial;
+  });
+
+  useEffect(() => {
+    const selected = levels.find((lvl) => lvl.id === selectedLevelId);
+    if (selected?.stageId) {
+      setExpandedStages((prev) =>
+        prev[selected.stageId] ? prev : { ...prev, [selected.stageId]: true }
+      );
+    }
+  }, [selectedLevelId, levels]);
+
+  const toggleStage = (stageId) => {
+    setExpandedStages((prev) => ({
+      ...prev,
+      [stageId]: !prev[stageId],
+    }));
+  };
+
+  const allExpanded = stages.every((s) => Boolean(expandedStages[s.id]));
+  const handleToggleAllStages = () => {
+    if (allExpanded) {
+      const next = {};
+      if (activeLevel?.stageId) next[activeLevel.stageId] = true;
+      setExpandedStages(next);
+    } else {
+      const next = {};
+      stages.forEach((s) => {
+        next[s.id] = true;
+      });
+      setExpandedStages(next);
+    }
+  };
 
   const handleNodeClick = (level, unlocked) => {
     if (!unlocked) {
@@ -59,11 +104,25 @@ export default function LearningLadder({
       </div>
 
       {/* Overall Progress Bar */}
-      <div className="w-full h-2 rounded-full theme-bg-card border theme-border-subtle overflow-hidden mb-5">
+      <div className="w-full h-2 rounded-full theme-bg-card border theme-border-subtle overflow-hidden mb-3">
         <div
           className="h-full rounded-full bg-gradient-to-r from-[#5842f5] to-[#f59e0b] transition-all duration-500"
           style={{ width: `${Math.round((clearedCount / totalLevels) * 100)}%` }}
         />
+      </div>
+
+      {/* Stage Count + Expand/Collapse All Bar */}
+      <div className="flex items-center justify-between gap-2 mb-4">
+        <span className="text-[11px] font-extrabold theme-text-muted">
+          {stages.length} Stage · {totalLevels} Level
+        </span>
+        <button
+          type="button"
+          onClick={handleToggleAllStages}
+          className="text-[11px] font-extrabold text-[#5842f5] hover:underline cursor-pointer"
+        >
+          {allExpanded ? 'Ringkas Stage' : 'Buka Semua Stage'}
+        </button>
       </div>
 
       {/* Locked Hint Toast */}
@@ -81,22 +140,58 @@ export default function LearningLadder({
       )}
 
       {/* Stage Sections & Winding Level Nodes */}
-      <div className="space-y-6">
+      <div className="space-y-3.5">
         {stages.map((stage) => {
           const stageLevels = levels.filter((lvl) => lvl.stageId === stage.id);
+          const clearedInStage = stageLevels.filter(
+            (lvl) => progress?.levels?.[String(lvl.id)]?.passed
+          ).length;
+          const anyUnlocked = stageLevels.some((lvl) => isLevelUnlocked(lvl.id, progress));
+          const isOpen = Boolean(expandedStages[stage.id]);
 
           return (
-            <div key={stage.id} className="space-y-3">
-              {/* Stage Divider Pill */}
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wider uppercase theme-bg-card theme-text-muted border theme-border">
-                  {stage.badge}
-                </span>
-                <div className="flex-1 h-px bg-[var(--practice-map-line)]" />
-              </div>
+            <div key={stage.id} className="space-y-2">
+              {/* Clickable Collapsible Stage Header */}
+              <button
+                type="button"
+                onClick={() => toggleStage(stage.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border transition cursor-pointer ${
+                  isOpen
+                    ? 'theme-bg-card border-[#5842f5]/35 shadow-2xs'
+                    : 'theme-bg-card/75 theme-border hover:border-[#5842f5]/35'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wider uppercase truncate ${
+                      anyUnlocked
+                        ? 'bg-[#5842f5]/12 text-[#5842f5]'
+                        : 'theme-bg-subtle theme-text-faint'
+                    }`}
+                  >
+                    {stage.badge}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {anyUnlocked ? (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold theme-bg-subtle theme-text-muted border theme-border">
+                      {clearedInStage}/{stageLevels.length}
+                    </span>
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 theme-text-faint" />
+                  )}
+                  <ChevronDown
+                    className={`w-4 h-4 theme-text-muted transition-transform duration-200 ${
+                      isOpen ? 'rotate-180 text-[#5842f5]' : ''
+                    }`}
+                  />
+                </div>
+              </button>
 
               {/* Winding Vertical Path */}
-              <div className="relative flex flex-col items-center gap-4 py-2">
+              {isOpen && (
+                <div className="relative flex flex-col items-center gap-4 py-2">
                 {stageLevels.map((level, idx) => {
                   const unlocked = isLevelUnlocked(level.id, progress);
                   const entry = progress?.levels?.[String(level.id)];
@@ -223,7 +318,8 @@ export default function LearningLadder({
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              )}
             </div>
           );
         })}

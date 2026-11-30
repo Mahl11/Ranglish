@@ -10,8 +10,14 @@ import {
   Moon, 
   Coffee,
   Settings,
+  ShieldCheck,
+  LogIn,
+  LogOut,
+  Cloud,
 } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
+import { TOTAL_PRACTICE_LEVELS } from '../services/practiceStorage';
+import { useAuth } from '../context/AuthContext';
 import {
   POINTER_EFFECTS_EVENT,
   POINTER_EFFECT_ITEMS,
@@ -38,7 +44,9 @@ export default function Sidebar({
   practiceClearedCount = 0,
   prepDoneCount = 0,
   onOpenSettings,
+  onOpenAuth,
 }) {
+  const { user, profile, isAdmin, isAuthenticated, syncStatus, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
 
@@ -83,7 +91,7 @@ export default function Sidebar({
       icon: GraduationCap,
       count: null,
       disabled: false,
-      badge: practiceClearedCount > 0 ? `${practiceClearedCount}/10` : 'Baru'
+      badge: practiceClearedCount > 0 ? `${practiceClearedCount}/${TOTAL_PRACTICE_LEVELS}` : 'Baru'
     },
     {
       id: 'speaking',
@@ -108,7 +116,19 @@ export default function Sidebar({
       count: historyCount > 0 ? historyCount : null,
       disabled: false,
       badge: null
-    }
+    },
+    ...(isAdmin
+      ? [
+          {
+            id: 'admin',
+            label: 'Admin',
+            icon: ShieldCheck,
+            count: null,
+            disabled: false,
+            badge: 'Panel',
+          },
+        ]
+      : []),
   ];
 
   // Sliding indicator offset: 0 for standar, 100% for malam, 200% for kalem
@@ -197,8 +217,68 @@ export default function Sidebar({
         })}
       </nav>
 
-      {/* Footer / Theme Quick Toggle & Settings */}
+      {/* Footer / Account, Settings & Theme Quick Toggle */}
       <div className="mt-auto pt-4 border-t theme-border-subtle space-y-2.5">
+        {/* Account / Guest Status */}
+        {isAuthenticated ? (
+          <div className="px-3 py-2 rounded-2xl theme-bg-subtle border theme-border flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] text-white text-xs font-black flex items-center justify-center shrink-0">
+                {(profile?.display_name || user?.email || 'P').charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-[11.5px] font-extrabold theme-text-main truncate max-w-[82px]">
+                    {profile?.display_name || user?.email?.split('@')[0] || 'Pelajar'}
+                  </p>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold shrink-0 ${
+                      isAdmin
+                        ? 'bg-[#5842f5] text-white'
+                        : 'bg-emerald-500/15 text-emerald-600'
+                    }`}
+                  >
+                    {isAdmin ? 'Admin' : 'Pelajar'}
+                  </span>
+                </div>
+                <p className="text-[10px] theme-text-muted flex items-center gap-1">
+                  <Cloud className="w-2.5 h-2.5 text-[#5842f5]" />
+                  <span>
+                    {syncStatus === 'syncing'
+                      ? 'Sinkron...'
+                      : syncStatus === 'error'
+                      ? 'Offline'
+                      : 'Tersinkron'}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={signOut}
+              title="Keluar dari akun"
+              aria-label="Keluar dari akun"
+              className="p-1.5 rounded-xl theme-bg-card border theme-border theme-text-muted hover:text-rose-500 hover:border-rose-500/30 transition cursor-pointer shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onOpenAuth?.()}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl theme-bg-subtle hover:theme-bg-card border theme-border hover:border-[#5842f5]/40 transition text-xs font-bold theme-text-main cursor-pointer group"
+          >
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <LogIn className="w-4 h-4 text-[#5842f5] shrink-0" />
+              <span>Masuk</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[9.5px] font-extrabold bg-amber-500/15 text-amber-600 border border-amber-500/25 whitespace-nowrap shrink-0">
+              Mode Tamu
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onOpenSettings?.()}
