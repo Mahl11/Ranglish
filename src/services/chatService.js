@@ -1,0 +1,106 @@
+// Service & session storage for Ranglish All-in Kak Maya Chatbot AI
+export {
+  CHARACTERS,
+  CHARACTER_MAP,
+  getCharacterById,
+  getRealisticBusyMessage,
+  REALISTIC_BUSY_RESPONSES,
+  maya
+} from '../characters/index.js';
+
+const CHAT_STORAGE_KEY = 'ranglish_chat_sessions_v1';
+
+/**
+ * Loads all chat sessions from localStorage
+ */
+export function getAllChatSessions() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    console.warn('Error reading chat sessions from localStorage:', e);
+    return {};
+  }
+}
+
+/**
+ * Loads chat messages for a specific session key
+ */
+export function getChatSession(sessionKey = 'maya') {
+  const all = getAllChatSessions();
+  const list = Array.isArray(all[sessionKey]) ? all[sessionKey] : [];
+  return list.map((m) => (m.sender === 'user' && !m.status ? { ...m, status: 'read' } : m));
+}
+
+/**
+ * Saves chat messages for a specific session key
+ */
+export function saveChatSession(sessionKey = 'maya', messages) {
+  if (typeof window === 'undefined') return;
+  try {
+    const all = getAllChatSessions();
+    all[sessionKey] = messages;
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(all));
+  } catch (e) {
+    console.warn('Error saving chat session to localStorage:', e);
+  }
+}
+
+/**
+ * Clears chat history for a specific session key
+ */
+export function clearChatSession(sessionKey = 'maya') {
+  if (typeof window === 'undefined') return;
+  try {
+    const all = getAllChatSessions();
+    delete all[sessionKey];
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(all));
+  } catch (e) {
+    console.warn('Error clearing chat session from localStorage:', e);
+  }
+}
+
+/**
+ * Sends chat message to /api/chat for unified Kak Maya (80% EN · 20% ID)
+ */
+export async function sendChatMessage(characterId = 'maya', message, previousMessages = []) {
+  const cleanMsg = (message || '').trim();
+
+  let historyList = Array.isArray(previousMessages) ? [...previousMessages] : [];
+  if (
+    historyList.length > 0 &&
+    historyList[historyList.length - 1]?.sender === 'user' &&
+    historyList[historyList.length - 1]?.text?.trim() === cleanMsg
+  ) {
+    historyList = historyList.slice(0, -1);
+  }
+
+  const history = historyList.slice(-8).map((m) => ({
+    role: m.sender === 'user' ? 'user' : 'assistant',
+    content: m.text
+  }));
+
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      characterId: characterId || 'maya',
+      message,
+      history
+    })
+  });
+
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    if (data && typeof data.reply === 'string') {
+      return data;
+    }
+    throw new Error(data?.error || `HTTP error ${response.status}`);
+  }
+
+  return data || { reply: getRealisticBusyMessage(), correction: null, isFallbackError: true };
+}

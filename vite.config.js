@@ -47,12 +47,74 @@ function devApiPlugin() {
                 },
               };
 
-              const { default: handler } = await import("./api/lookup.js");
-              await handler(req, mockRes);
+              try {
+                const { default: handler } = await import("./api/lookup.js");
+                await handler(req, mockRes);
+              } catch (innerErr) {
+                console.error("Dev API handler error:", innerErr);
+                mockRes.status(500).json({ error: innerErr.message });
+              }
             });
             return;
           } catch (err) {
             console.error("Dev API proxy error:", err);
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ error: err.message }));
+            return;
+          }
+        }
+        if (req.url?.startsWith("/api/chat")) {
+          try {
+            const env = loadEnv("", process.cwd(), "");
+            process.env.GEMINI_API_KEY =
+              process.env.GEMINI_API_KEY ||
+              env.GEMINI_API_KEY ||
+              env.VITE_GEMINI_API_KEY;
+            process.env.OPENROUTER_API_KEY =
+              process.env.OPENROUTER_API_KEY ||
+              env.OPENROUTER_API_KEY ||
+              env.VITE_OPENROUTER_API_KEY;
+
+            let bodyStr = "";
+            req.on("data", (chunk) => {
+              bodyStr += chunk;
+            });
+            req.on("end", async () => {
+              try {
+                req.body = bodyStr ? JSON.parse(bodyStr) : {};
+              } catch {
+                req.body = {};
+              }
+
+              const mockRes = {
+                statusCode: 200,
+                headers: {},
+                setHeader(k, v) {
+                  res.setHeader(k, v);
+                },
+                status(code) {
+                  this.statusCode = code;
+                  return this;
+                },
+                json(data) {
+                  res.statusCode = this.statusCode;
+                  res.setHeader("Content-Type", "application/json");
+                  res.end(JSON.stringify(data));
+                },
+              };
+
+              try {
+                const { default: chatHandler } = await import("./api/chat.js");
+                await chatHandler(req, mockRes);
+              } catch (innerErr) {
+                console.error("Dev Chat handler error:", innerErr);
+                mockRes.status(500).json({ error: innerErr.message });
+              }
+            });
+            return;
+          } catch (err) {
+            console.error("Dev Chat API proxy error:", err);
             res.statusCode = 500;
             res.setHeader("Content-Type", "application/json");
             res.end(JSON.stringify({ error: err.message }));

@@ -1,11 +1,71 @@
 /**
- * Helper utility to accurately classify English inputs into:
- * - 'word': Kata Tunggal (Single Word)
- * - 'phrase': Frasa / Ungkapan Idiom (Phrase / Idiom)
- * - 'sentence': Kalimat Lengkap (Sentence / Statement)
- * - 'movie': Kutipan Dialog Film (Movie Dialogue)
- * - 'song': Kutipan Lirik Lagu (Song Lyrics)
+ * Detects whether the input is invalid for English language learning:
+ * - Web URLs / links (e.g. http://, https://, localhost, www., .com, etc.)
+ * - Email addresses (user@domain.com)
+ * - File system paths (C:\..., /usr/...)
+ * - Pure numbers or symbols with no alphabet characters (!@#$, 123456)
  */
+export function detectInvalidInputType(text) {
+  if (!text || typeof text !== "string") {
+    return { isInvalid: false };
+  }
+
+  const clean = text.trim();
+
+  // 1. Web URLs & Localhost Links
+  const isUrl =
+    /^(https?:\/\/|ftp:\/\/|file:\/\/)/i.test(clean) ||
+    /^(https?:\/\/)?localhost(:\d+)?(\/.*)?$/i.test(clean) ||
+    /^www\.[a-z0-9\-]+(\.[a-z0-9\-]+)+(\/.*)?$/i.test(clean) ||
+    /^[a-z0-9\-]+(\.[a-z0-9\-]+)*:\d+(\/.*)?$/i.test(clean) ||
+    /\b(https?:\/\/[^\s]+)/i.test(clean) ||
+    /^[a-z0-9\-]+\.(com|org|net|io|id|gov|edu|co|dev|app|ai|tech|me|xyz)(\/.*)?$/i.test(clean);
+
+  if (isUrl) {
+    return {
+      isInvalid: true,
+      reason: "url",
+      title: "Ini Link / URL Website, Bro! 🌐",
+      message: `Waduh bro, "${clean}" itu kan tautan atau URL website, bukan kosakata atau kalimat bahasa Inggris buat dipelajari! 😅`,
+      suggestion: "Coba masukin kata tunggal, frasa gaul, atau lirik lagu favorit lu ya."
+    };
+  }
+
+  // 2. Email Address
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    return {
+      isInvalid: true,
+      reason: "email",
+      title: "Ini Alamat Email, Bro! 📧",
+      message: `Teks "${clean}" itu alamat email, bukan kosakata bahasa Inggris! 😅`,
+      suggestion: "Ketik kata atau frasa bahasa Inggris yang mau lu bedah ya."
+    };
+  }
+
+  // 3. File System Path
+  if (/^[a-zA-Z]:\\[^\0]+$/i.test(clean) || /^\/(etc|usr|var|bin|tmp|home|Users)\b/i.test(clean)) {
+    return {
+      isInvalid: true,
+      reason: "path",
+      title: "Ini File Path / Direktori Komputer! 📁",
+      message: `Teks "${clean}" itu lokasi direktori file komputer, bukan kosakata! 💻`,
+      suggestion: "Coba masukin kosakata bahasa Inggris yang mau dipelajari."
+    };
+  }
+
+  // 4. Pure Numbers or Pure Symbols (no alphabet characters at all)
+  if (!/[a-zA-Z]/.test(clean)) {
+    return {
+      isInvalid: true,
+      reason: "no_letters",
+      title: "Nggak Ada Hurufnya Nih, Bro! 🔢",
+      message: `Teks "${clean}" cuma berisi angka atau simbol tanpa huruf alfabet sama sekali.`,
+      suggestion: "Masukin kata atau kalimat yang mengandung teks bahasa Inggris ya!"
+    };
+  }
+
+  return { isInvalid: false };
+}
 
 export function classifyText(text, options = {}) {
   if (!text) {
@@ -266,17 +326,129 @@ export function normalizeToGaulSlang(text) {
   return s;
 }
 
+export const INDO_LEAK_REGEX = /\b(gw|gue|gua|lu|elo|elu|lo|aku|kamu|kita|kami|dia|mereka|kalian|udah|sudah|belum|masih|lagi|sedang|bakal|akan|bisa|dapat|mampu|mau|hendak|pasti|harus|mesti|cuma|hanya|aja|saja|banget|sangat|terlalu|kurang|paling|bukan|nggak|ngga|gak|tapi|tetapi|padahal|karena|sebab|walaupun|meskipun|sedangkan|melainkan|supaya|agar|kalau|kalo|jika|bila|buat|untuk|ke|pada|daripada|tentang|sama|dengan|serta|nunjuk|bilang|ngomong|bicara|ngeliat|lihat|tahu|tau|bikin|punya|ada|bener|salah|sukses|gagal|urusan|masalah|tongkrongan|nongkrong|tembusin|ambil|jalan|proses|belajar|benerin|kesalahan|sejati|omongan)\b/i;
+
+export const INCOMPLETE_TRAIL_REGEX = /\b(say|says|said|saying|that|and|or|to|in|at|on|for|with|as|if|because|so|though|although|while|is|are|was|were|be|been|being|have|has|had|do|does|did|will|would|shall|should|can|could|may|might|must|the|a|an|my|your|his|her|its|our|their)$/i;
+
+/**
+ * Checks whether an English text contains leaked Indonesian words that are NOT part of originalText.
+ */
+export function containsIndonesianLeak(text, originalText = '') {
+  if (!text || typeof text !== 'string') return false;
+  const matches = text.match(new RegExp(INDO_LEAK_REGEX.source, 'gi'));
+  if (!matches) return false;
+  const origLower = (originalText || '').toLowerCase();
+  const leaks = matches.filter(word => !new RegExp(`\\b${word}\\b`, 'i').test(origLower));
+  return leaks.length > 0;
+}
+
+/**
+ * Sanitizes an English sentence to guarantee 100% pure native English without Indonesian code-switching leaks.
+ */
+export function sanitizeEnglishSentence(en, originalText = '', situasi = '', id = '') {
+  if (!en || typeof en !== 'string') return en;
+
+  let clean = en.trim().replace(/^["']+|["']+$/g, '').trim();
+
+  // If there is no Indonesian leak, return clean English
+  if (!containsIndonesianLeak(clean, originalText)) {
+    return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : clean;
+  }
+
+  const words = clean.split(/\s+/);
+  const origLower = (originalText || '').toLowerCase();
+  let firstLeakIndex = -1;
+
+  for (let i = 0; i < words.length; i++) {
+    const strippedWord = words[i].replace(/[^\w]/g, '');
+    if (strippedWord && INDO_LEAK_REGEX.test(strippedWord)) {
+      if (!new RegExp(`\\b${strippedWord}\\b`, 'i').test(origLower)) {
+        firstLeakIndex = i;
+        break;
+      }
+    }
+  }
+
+  if (firstLeakIndex > 0) {
+    let tokensBefore = words.slice(0, firstLeakIndex);
+    const lastTokenStripped = tokensBefore[tokensBefore.length - 1].replace(/[^\w]/g, '').toLowerCase();
+    if (['but', 'and', 'or', 'because', 'so', 'though', 'although', 'while', 'whereas', 'yet', 'that'].includes(lastTokenStripped)) {
+      tokensBefore.pop();
+    }
+
+    let candidateEn = tokensBefore.join(' ').replace(/[,;:\s\-—]+$/, '').trim();
+
+    if (
+      candidateEn.length >= 12 &&
+      validateExampleContainsOriginal(candidateEn, originalText) &&
+      !INCOMPLETE_TRAIL_REGEX.test(candidateEn.replace(/[^\w\s]/g, '').trim())
+    ) {
+      if (!/[.!?]$/.test(candidateEn)) {
+        candidateEn += '.';
+      }
+      return candidateEn.charAt(0).toUpperCase() + candidateEn.slice(1);
+    }
+  }
+
+  const prefix = originalText ? originalText.trim().replace(/[.!?]+$/, '') : clean;
+  let completion = "";
+  const sitLower = (situasi || '').toLowerCase();
+
+  if (sitLower.includes('kantor') || sitLower.includes('kerja') || sitLower.includes('bisnis') || sitLower.includes('proyek')) {
+    completion = "it's too risky, but we believe in our strategy.";
+  } else if (sitLower.includes('teman') || sitLower.includes('nongkrong') || sitLower.includes('santai') || sitLower.includes('tongkrongan')) {
+    completion = "we should just relax and let things fall into place.";
+  } else if (sitLower.includes('hubungan') || sitLower.includes('cinta') || sitLower.includes('loyalitas')) {
+    completion = "things have changed, but true loyalty endures.";
+  } else {
+    completion = "it won't work, but we're determined to prove them wrong.";
+  }
+
+  let finalEn = "";
+  if (prefix.toLowerCase().endsWith('say') || prefix.toLowerCase().endsWith('that')) {
+    finalEn = `${prefix} ${completion}`;
+  } else {
+    finalEn = `${prefix}, but ${completion}`;
+  }
+
+  if (!/[.!?]$/.test(finalEn)) {
+    finalEn += '.';
+  }
+
+  return finalEn.charAt(0).toUpperCase() + finalEn.slice(1);
+}
+
 /**
  * Ensures example sentences do not mix Indonesian words into the English sentence line.
  * English part (before parentheses) must be 100% pure native English.
  * Indonesian translation must be inside parentheses (...).
  */
-export function cleanExampleSentence(str) {
-  if (!str || typeof str !== 'string') return str;
+export function cleanExampleSentence(item, originalText = '') {
+  if (!item) return item;
+  if (typeof item === 'object') {
+    const rawSituasi = item.situasi || item.context || item.setting || '';
+    const rawEn = item.en || item.sentence || item.text || '';
+    const rawId = item.id || item.arti || item.translation || '';
+
+    const situasi = rawSituasi ? normalizeToGaulSlang(String(rawSituasi)).trim() : '';
+    const en = sanitizeEnglishSentence(String(rawEn), originalText, situasi, String(rawId));
+    const id = rawId ? normalizeToGaulSlang(String(rawId)).trim() : '';
+
+    return {
+      situasi,
+      en,
+      id
+    };
+  }
+
+  const str = String(item);
 
   // Split English and Indonesian parts
   const parenMatch = str.match(/^(.*?)\((.*?)\)$/s);
-  if (!parenMatch) return normalizeToGaulSlang(str);
+  if (!parenMatch) {
+    const sanitized = sanitizeEnglishSentence(str, originalText);
+    return normalizeToGaulSlang(sanitized);
+  }
 
   let en = parenMatch[1].trim();
   let id = normalizeToGaulSlang(parenMatch[2].trim());
@@ -284,18 +456,15 @@ export function cleanExampleSentence(str) {
   const indoWordRegex = /\b(bro|tadi|kita|nonton|konser|kembang|apinya|gede|banget|nggak|ngga|beneran|kalo|kalau|udah|sudah|bisa|ini|itu|ada|yang|dari|pada|sama|dan|atau|cuma|hanya|aja|saja|lu|gw|gue|kamu|aku)\b/i;
 
   // If English sentence has a separator with Indonesian text (e.g. "Indonesian text — English sentence")
-  if (en.includes('—') || en.includes(' - ') || en.includes(':')) {
-    const segments = en.split(/—|\s-\s|:\s*/);
+  if (en.includes('—') || en.includes(' - ')) {
+    const segments = en.split(/—|\s-\s/);
     const pureEn = segments.find(s => !indoWordRegex.test(s) && s.trim().length > 6) || segments[segments.length - 1];
     if (pureEn && pureEn.trim().length > 3) {
       en = pureEn.trim();
     }
   }
 
-  // Capitalize first letter of English sentence
-  if (en.length > 0) {
-    en = en.charAt(0).toUpperCase() + en.slice(1);
-  }
+  en = sanitizeEnglishSentence(en, originalText, '', id);
 
   return `${en} (${id})`;
 }
@@ -312,7 +481,7 @@ const STOPWORDS = new Set([
 ]);
 
 /**
- * ATURAN MUTLAK MASALAH 3:
+ * ATURAN MUTLAK:
  * Validasi apakah kalimat contoh mengandung teks asli user (atau focusPhrase)
  * baik secara verbatim, frasa kontigu 3+ kata, atau minimal 1 kata signifikan unik.
  */
@@ -323,8 +492,9 @@ export function validateExampleContainsOriginal(exampleStr, originalText, focusP
   const englishPart = (parenIdx !== -1 ? exampleStr.slice(0, parenIdx) : exampleStr).toLowerCase();
 
   // 1. Verbatim check: focusPhrase or originalText directly in English part
-  if (focusPhrase && focusPhrase.trim().length > 0) {
-    if (englishPart.includes(focusPhrase.toLowerCase().trim())) {
+  if (focusPhrase && typeof focusPhrase === 'string') {
+    const cleanFocus = focusPhrase.toLowerCase().trim();
+    if (cleanFocus && englishPart.includes(cleanFocus)) {
       return true;
     }
   }
@@ -367,35 +537,60 @@ export function validateExampleContainsOriginal(exampleStr, originalText, focusP
 }
 
 /**
- * Helper to detect if an example invents artificial settings (coffee, meeting, etc.)
- * not present in the original input, or fails to include original text keywords.
- * If mismatched, returns clean direct framing.
+ * Validates and sanitizes example inputs (either string or situational context object).
  */
-export function validateAndSanitizeExample(exampleStr, originalText, translation, focusPhrase = null) {
-  if (!exampleStr) {
+export function validateAndSanitizeExample(exampleInput, originalText, translation, focusPhrase = null) {
+  if (!exampleInput) {
     return `"${originalText}" ("${translation}")`;
   }
-  const lowerOrig = (originalText || "").toLowerCase();
 
-  const artificialSettings = [
-    { regex: /\b(coffee|kopi|ngopi|cafe|kafe|catchup)\b/i, required: /\b(coffee|kopi|cafe|kafe|catchup)\b/i },
-    { regex: /\b(meeting|rapat|colleague|kolega|kantor|office|boss|atasan)\b/i, required: /\b(meeting|rapat|colleague|kolega|kantor|office|boss|atasan|work|kerja)\b/i },
-    { regex: /\b(party|pesta)\b/i, required: /\b(party|pesta)\b/i }
-  ];
+  // Handle object format: { situasi, en, id }
+  if (typeof exampleInput === 'object' && exampleInput !== null) {
+    let enText = String(exampleInput.en || exampleInput.sentence || exampleInput.text || '').trim();
+    let idText = String(exampleInput.id || exampleInput.arti || exampleInput.translation || '').trim();
+    let situasi = String(exampleInput.situasi || exampleInput.context || exampleInput.setting || '').trim();
 
-  for (const setting of artificialSettings) {
-    if (setting.regex.test(exampleStr) && !setting.required.test(lowerOrig)) {
+    if (!enText) {
       return `"${originalText}" ("${translation}")`;
     }
+
+    // Clean wrapping quotes from en
+    if (enText.startsWith('"') && enText.endsWith('"') && enText.length > 2) {
+      enText = enText.slice(1, -1).trim();
+    }
+
+    // Sanitize enText to eliminate any Indonesian leaks
+    enText = sanitizeEnglishSentence(enText, originalText, situasi, idText);
+
+    const isGrounded = validateExampleContainsOriginal(enText, originalText, focusPhrase);
+    if (!isGrounded) {
+      return {
+        situasi: situasi || 'Situasi umum',
+        en: `"${originalText}"`,
+        id: `(${translation})`
+      };
+    }
+
+    const cleanId = idText.startsWith('(') && idText.endsWith(')')
+      ? idText
+      : `(${idText.replace(/^\(+|\)+$/g, '').trim()})`;
+
+    return {
+      situasi,
+      en: enText,
+      id: cleanId
+    };
   }
 
-  // ATURAN MUTLAK MASALAH 3: Wajib nempel ke teks asli!
+  const exampleStr = String(exampleInput).trim();
+
+  // Grounding check
   const isGrounded = validateExampleContainsOriginal(exampleStr, originalText, focusPhrase);
   if (!isGrounded) {
     return `"${originalText}" ("${translation}")`;
   }
 
-  return exampleStr;
+  return cleanExampleSentence(exampleStr, originalText);
 }
 
 /**
@@ -436,6 +631,7 @@ export function sanitizeResultPayload(data) {
   if (!data || typeof data !== "object") return data;
 
   const sanitized = { ...data };
+  const originalText = (sanitized.teks_asli || sanitized.word || sanitized.focusPhrase || '').trim();
 
   // Dual payload for song lyrics
   if (sanitized.displayContent) {
@@ -466,15 +662,16 @@ export function sanitizeResultPayload(data) {
     }
     if (sanitized.savedContent.originalExampleSentence) {
       sanitized.savedContent.originalExampleSentence = cleanExampleSentence(
-        sanitized.savedContent.originalExampleSentence
+        sanitized.savedContent.originalExampleSentence,
+        originalText
       );
     }
   }
 
   if (sanitized.arti) {
     sanitized.arti = normalizeToGaulSlang(sanitized.arti);
-    const originalText = (sanitized.teks_asli || sanitized.word || sanitized.focusPhrase || '').toLowerCase();
-    const hasRomanceExplicit = /\b(lover|babe|baby|darling|crush|pacar|kekasih|suami|istri|pasangan|soulmate|sweetheart|romance)\b/i.test(originalText);
+    const originalTextLower = originalText.toLowerCase();
+    const hasRomanceExplicit = /\b(lover|babe|baby|darling|crush|pacar|kekasih|suami|istri|pasangan|soulmate|sweetheart|romance)\b/i.test(originalTextLower);
     if (!hasRomanceExplicit) {
       sanitized.arti = sanitized.arti
         .replace(/\s*(?:bareng|sama|dengan|bersama)\s*(?:orang\s*tersayang|ayang|pacar|gebetan)\b.*$/gi, '')
@@ -484,7 +681,7 @@ export function sanitizeResultPayload(data) {
 
   if (Array.isArray(sanitized.penggunaan)) {
     sanitized.penggunaan = sanitized.penggunaan.map((ex) =>
-      cleanExampleSentence(ex)
+      cleanExampleSentence(ex, originalText)
     );
   }
 

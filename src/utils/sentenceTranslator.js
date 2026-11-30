@@ -969,6 +969,17 @@ export const VOCAB_MAP = {
   'owe': 'berutang / berhak memberi',
   'owing': 'berutang',
   'owe yourself': 'berutang pada diri sendiri / berhak memprioritaskan diri sendiri',
+  'hard to beat': 'tiada tandingannya / paling juara / gak ada lawan',
+  'pancake': 'pancake',
+  'pancakes': 'pancake',
+  'nothing beats': 'gak ada yang ngalahin / tiada tandingannya',
+  'were': 'to be lampau (are) / dulu (ada/berada/adalah)',
+  'was': 'to be lampau (am/is) / dulu (ada/berada/adalah)',
+  'are': 'to be masa kini / (ada/berada/adalah)',
+  'is': 'to be masa kini / (ada/berada/adalah)',
+  'am': 'to be masa kini khusus I',
+  'been': 'sudah / telah berada (bentuk V3 to be)',
+  'being': 'sedang bersikap / sedang terjadi / bentuk continuous to be',
   'yourself': 'diri lu sendiri',
   'myself': 'diri gw sendiri',
   'himself': 'dirinya sendiri',
@@ -1260,6 +1271,55 @@ const PATTERNS = [
         `"Honestly, I don't think he meant to hurt you." ("Jujur ya, menurut gw dia gak ada niat sengaja nyakitin lu.")`
       ];
     }
+  },
+  {
+    regex: /^(.+?)\s+(?:is|are|was|were|really)?\s*hard to beat$/i,
+    arti: (match) => {
+      const subject = match[1].trim();
+      const subjectIndo = translateWordOrPhrase(subject);
+      return `${subjectIndo} emang tiada tandingannya / paling juara / gak ada lawan!`;
+    },
+    note: () => `Frasa idiomatis super populer di kalangan native speaker buat memuji sesuatu yang kualitasnya mantap banget sampai susah dicari tandingannya. Kata 'beat' di sini bukan ngalahin di ring gulat ya, tapi kiasan untuk 'menandingi / menyaingi'!`,
+    maknaFilosofis: () => `Ungkapan apresiasi tulus atas kenikmatan atau momen sederhana dalam hidup yang begitu memuaskan sampai sulit tergantikan oleh apa pun.`,
+    examples: (orig, match) => {
+      const subject = match[1].trim();
+      const subjectIndo = translateWordOrPhrase(subject);
+      return [
+        `"When it comes to a relaxed breakfast, ${orig.toLowerCase()}." ("Kalo urusan sarapan santai, ${subjectIndo} emang tiada tandingannya.")`,
+        `"On a lazy Sunday morning, fresh ${subject} are really hard to beat." ("Pas santai di Minggu pagi, ${subjectIndo} segar tuh beneran gak ada lawan.")`,
+        `"For comfort food, ${orig.toLowerCase()}." ("Buat urusan makanan yang bikin nyaman, ${subjectIndo} emang paling juara.")`
+      ];
+    }
+  },
+  {
+    regex: /^hard to beat$/i,
+    arti: () => `Tiada tandingannya / paling juara / susah ada yang ngalahin mantapnya`,
+    note: () => `Idiom native speaker buat menggambarkan sesuatu yang kualitasnya paling top tier dan susah ditandingi sama yang lain.`,
+    maknaFilosofis: () => `Sebuah pengakuan tulus akan standar kesempurnaan atau kenyamanan yang sudah mencapai titik terbaiknya.`,
+    examples: () => [
+      `"A hot cup of coffee on a rainy morning is hard to beat." ("Secangkir kopi panas pas lagi hujan tuh beneran gak ada lawannya.")`,
+      `"For that price and quality, this spot is hard to beat." ("Buat harga dan kualitas segitu, tempat ini susah banget dicari tandingannya.")`,
+      `"When it comes to comfort food, pancakes are hard to beat." ("Kalo urusan makanan yang memanjakan lidah, pancake emang paling juara.")`
+    ]
+  },
+  {
+    regex: /^nothing beats?\s+(.+?)$/i,
+    arti: (match) => {
+      const target = match[1].replace(/[\?\.!]+$/, '').trim();
+      const targetIndo = translateWordOrPhrase(target);
+      return `Gak ada yang bisa ngalahin enaknya/mantapnya ${targetIndo} / ${targetIndo} emang tiada tandingannya!`;
+    },
+    note: () => `Idiom sepupu dari 'hard to beat'. Sering dipake pas lagi menikmati makanan, liburan, atau suasana yang super nyaman.`,
+    maknaFilosofis: () => `Bentuk rasa syukur dan kepuasan maksimal terhadap suatu momen atau hal sederhana yang sedang dinikmati.`,
+    examples: (orig, match) => {
+      const target = match[1].replace(/[\?\.!]+$/, '').trim();
+      const indo = translateWordOrPhrase(target);
+      return [
+        `"Nothing beats ${target} after a long tiring day." ("Gak ada yang bisa ngalahin nikmatnya ${indo} abis seharian capek kerja.")`,
+        `"Honestly, nothing beats a quiet morning with a good book." ("Jujurly, gak ada yang bisa nandingin pagi yang tenang sambil baca buku bagus.")`,
+        `"When you're craving something sweet, nothing beats ${target}." ("Pas lagi pengen yang manis-manis, emang gak ada yang ngalahin ${indo}.")`
+      ];
+    }
   }
 ];
 
@@ -1520,7 +1580,7 @@ export function generateSmartSentenceAnalysis(rawInput, exampleCount = 1, option
       `"It's pretty clear that ${input} under these circumstances." ("Cukup jelas kalau ${translatedMeaning} di kondisi kayak gini.")`,
       `"She smiled gently and said: '${input}.'" ("Dia senyum tipis terus bilang: '${translatedMeaning}.'")`,
       `"Everyone in the room agreed that ${input}." ("Semua orang di ruangan itu setuju kalau ${translatedMeaning}.")`,
-      `"Looking back at what happened, ${input} makes total sense now." ("Kalo diinget lagi apa yang kejadian, ${translatedMeaning} sekarang masuk akal banget.")`,
+      `"In everyday conversations, you'll often hear: '${input}.'" ("Di obrolan sehari-hari, lu bakal sering denger: '${translatedMeaning}.'")`,
     ];
   }
 

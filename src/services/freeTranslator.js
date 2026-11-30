@@ -2,7 +2,7 @@
 // Provides high-accuracy full-sentence Indonesian translation, context-driven emotional tone analysis,
 // philosophical psychological insights (maknaFilosofis), and authentic Temen Ngobrol / Anak Jaksel nuances.
 
-import { normalizeToGaulSlang, isSongInput, classifyText } from '../utils/textClassifier.js';
+import { normalizeToGaulSlang, isSongInput, classifyText, sanitizeEnglishSentence, cleanExampleSentence } from '../utils/textClassifier.js';
 import { generateSentencePhonetics } from '../utils/sentenceTranslator.js';
 import { normalizePronounsToJaksel } from '../utils/pronounNormalizer.js';
 import { generateDynamicRantauNote, generateDynamicMaknaFilosofis } from '../utils/rantauInsightGenerator.js';
@@ -220,6 +220,19 @@ export const COMMON_IDIOMS = [
     ]
   },
   {
+    regex: /\b(?:is|are|really)?\s*hard to beat\b/i,
+    key: 'hard to beat',
+    arti: 'tiada tandingannya / paling juara / gak ada lawan',
+    asalUsul: 'Berasal dari dunia kompetisi dan olahraga: jika sesuatu "hard to beat" (sulit dikalahkan), artinya kualitas atau keunggulannya berada di level tertinggi sehingga hampir mustahil mencari tandingan yang lebih baik.',
+    penjelasan: 'Dipakai saat kamu ingin memuji sesuatu yang kualitasnya luar biasa mantap, memuaskan, atau tiada duanya—terutama untuk makanan enak, suasana santai, promo hemat, atau pilihan terbaik.',
+    maknaFilosofis: 'Idiom ini sering dipakai bukan untuk membandingkan secara sombong, melainkan bentuk apresiasi tulus atas kenikmatan atau momen sederhana yang begitu sempurna sampai susah dicari penggantinya.',
+    situasi: [
+      `"When it comes to a weekend breakfast, warm fluffy pancakes are really hard to beat." ("Kalo urusan sarapan akhir pekan, pancake hangat yang lembut tuh beneran tiada tandingannya / paling juara.")`,
+      `"A hot cup of coffee on a rainy morning is hard to beat." ("Secangkir kopi panas di pagi yang hujan tuh beneran gak ada lawannya.")`,
+      `"For that price and quality, this local spot is hard to beat." ("Buat harga dan kualitas segitu, tempat lokal ini susah banget dicari tandingannya.")`,
+    ]
+  },
+  {
     regex: /\blook forward to\b/i,
     key: 'look forward to',
     arti: 'gak sabar nungguin / sangat antusias menanti',
@@ -374,35 +387,59 @@ export function validateExampleContainsOriginal(exampleStr, originalText, focusP
 }
 
 /**
- * Helper to detect if an example invents artificial settings (coffee, meeting, etc.)
- * not present in the original input, or fails to include original text keywords.
- * If mismatched, returns clean direct framing.
+/**
+ * Validates and sanitizes example inputs (either string or situational context object).
  */
-export function validateAndSanitizeExample(exampleStr, originalText, translation, focusPhrase = null) {
-  if (!exampleStr) {
+export function validateAndSanitizeExample(exampleInput, originalText, translation, focusPhrase = null) {
+  if (!exampleInput) {
     return `"${originalText}" ("${translation}")`;
   }
-  const lowerOrig = (originalText || "").toLowerCase();
 
-  const artificialSettings = [
-    { regex: /\b(coffee|kopi|ngopi|cafe|kafe|catchup)\b/i, required: /\b(coffee|kopi|cafe|kafe|catchup)\b/i },
-    { regex: /\b(meeting|rapat|colleague|kolega|kantor|office|boss|atasan)\b/i, required: /\b(meeting|rapat|colleague|kolega|kantor|office|boss|atasan|work|kerja)\b/i },
-    { regex: /\b(party|pesta)\b/i, required: /\b(party|pesta)\b/i }
-  ];
+  // Handle object format: { situasi, en, id }
+  if (typeof exampleInput === 'object' && exampleInput !== null) {
+    let enText = String(exampleInput.en || exampleInput.sentence || exampleInput.text || '').trim();
+    let idText = String(exampleInput.id || exampleInput.arti || exampleInput.translation || '').trim();
+    let situasi = String(exampleInput.situasi || exampleInput.context || exampleInput.setting || '').trim();
 
-  for (const setting of artificialSettings) {
-    if (setting.regex.test(exampleStr) && !setting.required.test(lowerOrig)) {
+    if (!enText) {
       return `"${originalText}" ("${translation}")`;
     }
+
+    if (enText.startsWith('"') && enText.endsWith('"') && enText.length > 2) {
+      enText = enText.slice(1, -1).trim();
+    }
+
+    enText = sanitizeEnglishSentence(enText, originalText, situasi, idText);
+
+    const isGrounded = validateExampleContainsOriginal(enText, originalText, focusPhrase);
+    if (!isGrounded) {
+      return {
+        situasi: situasi || 'Situasi umum',
+        en: `"${originalText}"`,
+        id: `(${translation})`
+      };
+    }
+
+    const cleanId = idText.startsWith('(') && idText.endsWith(')')
+      ? idText
+      : `(${idText.replace(/^\(+|\)+$/g, '').trim()})`;
+
+    return {
+      situasi,
+      en: enText,
+      id: cleanId
+    };
   }
 
-  // ATURAN MUTLAK MASALAH 3: Wajib nempel ke teks asli!
+  const exampleStr = String(exampleInput).trim();
+
+  // Grounding check
   const isGrounded = validateExampleContainsOriginal(exampleStr, originalText, focusPhrase);
   if (!isGrounded) {
     return `"${originalText}" ("${translation}")`;
   }
 
-  return exampleStr;
+  return cleanExampleSentence(exampleStr, originalText);
 }
 
 /**
@@ -497,6 +534,16 @@ export function detectWordPartOfSpeech(word, translation) {
   const w = (word || '').toLowerCase().trim();
   const t = (translation || '').toLowerCase().trim();
 
+  // 0. Auxiliaries / Be-verbs (must never be treated as nouns)
+  const beVerbs = new Set(['be', 'is', 'am', 'are', 'was', 'were', 'been', 'being']);
+  const modalAux = new Set([
+    'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must',
+    'do', 'does', 'did', 'have', 'has', 'had'
+  ]);
+  if (beVerbs.has(w) || modalAux.has(w)) {
+    return 'auxiliary';
+  }
+
   // 1. Adverbs (words modifying actions/states)
   const nonAdverbLy = new Set([
     'family', 'friendly', 'lovely', 'lonely', 'silly', 'ugly', 'early', 'holy',
@@ -569,6 +616,77 @@ export function getSingleWordExamplePool(lower, cleanTranslation) {
   const primary = getPrimaryMeaning(cleanTranslation);
   const pos = detectWordPartOfSpeech(lower, cleanTranslation);
 
+  if (pos === 'auxiliary') {
+    if (lower === 'were') {
+      return [
+        `"Where were you last night? We were looking for you everywhere!" ("Tadi malem lu di mana? Kita nyariin lu ke mana-mana!")`,
+        `"They were so happy when they heard the good news." ("Mereka seneng banget pas denger kabar baik itu.")`,
+        `"If I were in your position, I would take that opportunity right away." ("Kalo gw ada di posisi lu, gw bakal langsung ambil kesempatan emas itu.")`,
+        `"We were just talking about you a minute ago!" ("Kita baru aja ngomongin lu semenit yang lalu!")`,
+        `"You were absolutely right about that decision." ("Lu bener-bener tepat soal keputusan yang itu.")`,
+        `"Things were quite different back in the day." ("Dulu situasinya cukup beda dibanding sekarang.")`
+      ];
+    }
+    if (lower === 'was') {
+      return [
+        `"I was at home all day yesterday." ("Kemarin seharian gw di rumah aja.")`,
+        `"She was really surprised to see everyone there." ("Dia kaget banget ngeliat semua orang ada di sana.")`,
+        `"It was such a memorable experience for all of us." ("Itu pengalaman yang berkesan banget buat kita semua.")`,
+        `"He was thinking about moving to a new city." ("Dia sempat kepikiran buat pindah ke kota baru.")`,
+        `"I was wondering if you had some free time today." ("Gw sempet mikir barangkali lu ada waktu luang hari ini.")`,
+        `"The weather was surprisingly nice this morning." ("Cuacanya tumben seger dan cerah banget tadi pagi.")`
+      ];
+    }
+    if (lower === 'are') {
+      return [
+        `"Are you ready to head out now?" ("Lu udah siap berangkat sekarang?")`,
+        `"We are so grateful for all your support." ("Kita bersyukur banget atas semua dukungan lu.")`,
+        `"They are always welcoming to new team members." ("Mereka selalu ramah dan terbuka ke anggota tim baru.")`,
+        `"You are one of the most reliable friends I have." ("Lu salah satu temen paling bisa diandelin yang gw punya.")`,
+        `"Where are you guys heading this weekend?" ("Kalian akhir pekan ini mau ke mana nih?")`,
+        `"These moments are what make life meaningful." ("Momen-momen kayak gini yang bikin hidup jadi bermakna.")`
+      ];
+    }
+    if (lower === 'is') {
+      return [
+        `"She is always punctual for every single meeting." ("Dia selalu tepat waktu di setiap pertemuan.")`,
+        `"Everything is going according to plan so far." ("Sejauh ini semuanya berjalan sesuai rencana.")`,
+        `"He is one of the kindest mentors you could ask for." ("Dia salah satu mentor paling baik yang bisa lu harapkan.")`,
+        `"This is exactly what we have been looking for." ("Ini bener-bener hal yang udah kita cari-cari dari kemarin.")`,
+        `"Patience is key when learning a new skill." ("Kesabaran tuh kunci pas lagi belajar keahlian baru.")`,
+        `"Today is going to be a productive day." ("Hari ini bakal jadi hari yang produktif.")`
+      ];
+    }
+    if (lower === 'been') {
+      return [
+        `"How have you been lately?" ("Gimana kabar lu akhir-akhir ini?")`,
+        `"I have been waiting here for almost an hour." ("Gw udah nunggu di sini hampir sejam.")`,
+        `"She has been to Bali three times already." ("Dia udah pernah ke Bali tiga kali.")`,
+        `"It has been a really long and tiring day." ("Hari ini bener-bener hari yang panjang dan melelahkan.")`,
+        `"We have been working together since college." ("Kita udah kerja bareng sejak zaman kuliah.")`,
+        `"Where have you been all morning?" ("Dari tadi pagi lu ke mana aja?")`
+      ];
+    }
+    if (lower === 'being') {
+      return [
+        `"Why are you being so quiet today?" ("Kenapa lu tumben diem banget hari ini?")`,
+        `"The car is currently being repaired at the shop." ("Mobilnya lagi dibenerin di bengkel sekarang.")`,
+        `"Thank you for being so patient with me." ("Makasih ya udah begitu sabar ngadepin gw.")`,
+        `"He was just being playful; don't take it personally." ("Dia cuma lagi becanda kok; jangan dimasukin ke hati ya.")`,
+        `"Being honest with yourself is the first step to growing." ("Jujur sama diri sendiri itu langkah awal buat berkembang.")`,
+        `"Our new strategy is being tested right now." ("Strategi baru kita lagi diuji coba sekarang.")`
+      ];
+    }
+    return [
+      `"You ${lower} definitely give it a try when you have time." ("Lu ${primary} beneran nyobain itu pas lu ada waktu.")`,
+      `"We ${lower} always be prepared for unexpected changes." ("Kita ${primary} selalu siap buat perubahan yang gak terduga.")`,
+      `"She asked if you ${lower} help her with this task." ("Dia nanya apakah lu ${primary} bantuin dia ngerjain tugas ini.")`,
+      `"I think we ${lower} take a short break before continuing." ("Menurut gw kita ${primary} istirahat bentar sebelum lanjut.")`,
+      `"They ${lower} understand the situation much better now." ("Mereka ${primary} paham situasinya jauh lebih baik sekarang.")`,
+      `"It ${lower} make a huge difference in the long run." ("Hal itu ${primary} bawa perbedaan gede dalam jangka panjang.")`
+    ];
+  }
+
   if (pos === 'adverb') {
     return [
       `"Please let me know ${lower} if anything changes." ("Tolong kabarin gw ${primary} ya kalo ada perubahan apa-apa.")`,
@@ -606,7 +724,7 @@ export function getSingleWordExamplePool(lower, cleanTranslation) {
   return [
     `"We should discuss the ${lower} together before making any big move." ("Kita harus rembukan bareng soal ${primary} ini sebelum ambil langkah besar.")`,
     `"Having a solid ${lower} in place will save us a lot of trouble later on." ("Punya ${primary} yang matang bakal nyelametin kita dari banyak ribet ke depannya.")`,
-    `"She shared a really thoughtful perspective on the ${lower} earlier." ("Tadi dia ngebagiin sudut pandang yang berbobot banget soal ${primary} itu.")`,
+    `"She shared a really thoughtful perspective on that topic earlier." ("Tadi dia ngebagiin sudut pandang yang berbobot banget soal topik itu.")`,
     `"Focusing on the right ${lower} helps everyone stay on the same page." ("Fokus ke ${primary} yang tepat ngebantu semua orang tetep sefrekuensi.")`,
     `"It took a lot of effort, but that ${lower} was totally worth it." ("Emang butuh banyak usaha, tapi ${primary} itu beneran sepadan hasilnya.")`,
     `"A small adjustment to the ${lower} completely improved the workflow." ("Penyesuaian kecil di ${primary} langsung bikin alur kerjanya jauh lebih lancar.")`
@@ -742,7 +860,7 @@ export function regenerateAlternativeExample(rawText, cleanTranslation, tone, cl
         `"It's pretty clear that ${text} under these circumstances." ("Cukup jelas kalau ${cleanTranslation} di kondisi kayak gini.")`,
         `"She smiled gently and said: '${text}.'" ("Dia senyum tipis terus bilang: '${cleanTranslation}.'")`,
         `"Everyone in the room agreed that ${text}." ("Semua orang di ruangan itu setuju kalau ${cleanTranslation}.")`,
-        `"Looking back at what happened, ${text} makes total sense now." ("Kalo diinget lagi apa yang kejadian, ${cleanTranslation} sekarang masuk akal banget.")`,
+        `"In everyday conversations, you'll often hear: '${text}.'" ("Di obrolan sehari-hari, lu bakal sering denger: '${cleanTranslation}.'")`,
       ];
     }
   }
@@ -889,6 +1007,45 @@ export async function generateRichSentenceAnalysis(rawText, exampleCount = 1, op
       examples = [pickVariedTemplate('angry_word_examples', angryPool)];
       note = `Nah ini nih kata dasar emosi yang literally paling sering kepake. Tbh bedanya sama 'mad' atau 'furious', 'angry' ini adalah istilah paling universal dan netral buat ngungkapin rasa kesel lu.`;
       maknaFilosofis = `Tbh dari kacamata psikologi emosi, marah adalah sinyal alami bahwa batas personal (boundary) lu sedang dilanggar. Menolak merasa marah justru tidak sehat; kuncinya adalah menyalurkannya secara asertif tanpa destruktif.`;
+    } else if (lower === 'were') {
+      finalArti = 'To be bentuk lampau (past tense) dari "are" untuk subjek you, we, they, jamak, atau pengandaian (if I were...)';
+      const werePool = [
+        `"Where were you last night? We were looking for you everywhere!" ("Tadi malem lu di mana? Kita nyariin lu ke mana-mana!")`,
+        `"They were so happy when they heard the good news." ("Mereka seneng banget pas denger kabar baik itu.")`,
+        `"If I were in your position, I would take that opportunity right away." ("Kalo gw ada di posisi lu, gw bakal langsung ambil kesempatan emas itu.")`,
+        `"We were just talking about you a minute ago!" ("Kita baru aja ngomongin lu semenit yang lalu!")`,
+        `"You were absolutely right about that decision." ("Lu bener-bener tepat soal keputusan yang itu.")`,
+        `"Things were quite different back in the day." ("Dulu situasinya cukup beda dibanding sekarang.")`
+      ];
+      examples = [pickVariedTemplate('were_examples', werePool)];
+      note = `To be bentuk lampau (past tense) yang wajib nempel pas lu ngomongin subjek jamak (we, they), kata ganti "you", atau pengandaian (if I were you). Inget: sekarang pake "are", masa lalu pake "were"! Bukan kata benda ya, jadi jangan pernah pasang "the were"!`;
+      maknaFilosofis = `Dalam bahasa Inggris, kata kerja lampau seperti 'were' memisahkan apa yang pernah terjadi dengan realitas hari ini. Mengakui masa lalu tanpa terjebak di dalamnya adalah kunci kedewasaan emosional.`;
+    } else if (lower === 'was') {
+      finalArti = 'To be bentuk lampau (past tense) dari "am / is" untuk subjek tunggal (I, he, she, it)';
+      const wasPool = [
+        `"I was at home all day yesterday." ("Kemarin seharian gw di rumah aja.")`,
+        `"She was really surprised to see everyone there." ("Dia kaget banget ngeliat semua orang ada di sana.")`,
+        `"It was such a memorable experience for all of us." ("Itu pengalaman yang berkesan banget buat kita semua.")`,
+        `"He was thinking about moving to a new city." ("Dia sempat kepikiran buat pindah ke kota baru.")`,
+        `"I was wondering if you had some free time today." ("Gw sempet mikir barangkali lu ada waktu luang hari ini.")`,
+        `"The weather was surprisingly nice this morning." ("Cuacanya tumben seger dan cerah banget tadi pagi.")`
+      ];
+      examples = [pickVariedTemplate('was_examples', wasPool)];
+      note = `To be lampau untuk subjek tunggal (I, he, she, it). Dipakai buat menyatakan kondisi, profesi, atau keberadaan di masa lalu (kemarin, tadi, dulu). Bedanya sama were: tunggal pake "was", jamak & you pake "were"!`;
+      maknaFilosofis = `Menggunakan 'was' menyiratkan perjalanan yang telah tuntas. Apapun yang pernah terjadi (it was), itu membentuk siapa diri kita hari ini.`;
+    } else if (lower === 'are') {
+      finalArti = 'To be masa kini (present tense) untuk subjek you, we, they, atau jamak';
+      const arePool = [
+        `"Are you ready to head out now?" ("Lu udah siap berangkat sekarang?")`,
+        `"We are so grateful for all your support." ("Kita bersyukur banget atas semua dukungan lu.")`,
+        `"They are always welcoming to new team members." ("Mereka selalu ramah dan terbuka ke anggota tim baru.")`,
+        `"You are one of the most reliable friends I have." ("Lu salah satu temen paling bisa diandelin yang gw punya.")`,
+        `"Where are you guys heading this weekend?" ("Kalian akhir pekan ini mau ke mana nih?")`,
+        `"These moments are what make life meaningful." ("Momen-momen kayak gini yang bikin hidup jadi bermakna.")`
+      ];
+      examples = [pickVariedTemplate('are_examples', arePool)];
+      note = `To be masa kini (present tense). Wajib dipake buat "you are", "we are", "they are", dan kata benda jamak (misal: "my friends are...").`;
+      maknaFilosofis = `'Are' adalah penanda kehadiran di saat ini (present moment). Bukan kemarin, bukan esok, tapi realitas yang sedang kita jalani sekarang.`;
     } else {
       // General single word (6 variations with smart POS awareness)
       finalArti = cleanTranslation;
@@ -1103,7 +1260,7 @@ export async function generateRichSentenceAnalysis(rawText, exampleCount = 1, op
         `"It's pretty clear that ${text} under these circumstances." ("Cukup jelas kalau ${cleanTranslation} di kondisi kayak gini.")`,
         `"She smiled gently and said: '${text}.'" ("Dia senyum tipis terus bilang: '${cleanTranslation}.'")`,
         `"Everyone in the room agreed that ${text}." ("Semua orang di ruangan itu setuju kalau ${cleanTranslation}.")`,
-        `"Looking back at what happened, ${text} makes total sense now." ("Kalo diinget lagi apa yang kejadian, ${cleanTranslation} sekarang masuk akal banget.")`,
+        `"In everyday conversations, you'll often hear: '${text}.'" ("Di obrolan sehari-hari, lu bakal sering denger: '${cleanTranslation}.'")`,
       ];
     }
 

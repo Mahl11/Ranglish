@@ -1,5 +1,5 @@
 import { getSettings } from "./storage.js";
-import { getInstantAnalysis } from "./instantEngine.js";
+import { getInstantAnalysis, DICTIONARY } from "./instantEngine.js";
 import { fetchFreeDictionaryData } from "./freeDictionary.js";
 import {
   generateRichSentenceAnalysis,
@@ -20,15 +20,28 @@ const SYSTEM_PROMPT_VOCAB = `Kamu adalah AI tutor bahasa Inggris di aplikasi "Ra
 PERSONA: Teman akrab yang baru pulang dari kuliah/tinggal di luar negeri (anak rantau). Ngajarin bahasa Inggris ke temen sendiri di Indonesia dengan gaya anak Gen Z / anak nongkrong: santai, seru, luwes, pake kata "lu", "gw" / "gue", "asli", "nih", "tuh" — BUKAN seperti guru grammar formal yang kaku.
 
 ATURAN PENTING:
-1. GAYA BAHASA GAUL: Wajib gunakan kata ganti orang pertama gaul "gw" atau "gue", dan orang kedua "lu" atau "elo". JANGAN GUNAKAN kata formal/kaku seperti "aku", "saya", "kamu", atau "anda" di dalam terjemahan "arti", "penggunaan", maupun "catatan"!
-2. JANGAN TAMPILKAN PROSES PIKIR / REASONING. Langsung berikan output JSON murni!
-3. DILARANG KERAS MENGGUNAKAN TEMPLATE FORMULA KAKU / POP-UP GENERIK di contoh "penggunaan" (misal: "Whenever I listen to this song...", "During our coffee catchup...", dll).
-4. KONTEN "PENGGUNAAN" WAJIB 100% KALIMAT NATIVE ALAMI BERDASARKAN MAKNA REALISTIS KATA/FRASA INPUT.
-5. DILARANG KERAS MENGULANG FRASA INI DI FIELD "catatan":
+1. GAYA BAHASA GAUL (HANYA UNTUK FIELD BAHASA INDONESIA):
+   - Wajib gunakan kata ganti orang pertama gaul "gw" atau "gue", dan orang kedua "lu" atau "elo" HANYA di dalam penjelasan dan terjemahan bahasa Indonesia: field "arti", field "id" pada contoh situasi, field "catatan", dan field "maknaFilosofis".
+   - JANGAN GUNAKAN kata formal/kaku seperti "aku", "saya", "kamu", atau "anda" di dalam penjelasan bahasa Indonesia!
+
+2. FIELD "en" WAJIB 100% PURE NATIVE ENGLISH (MUTLAK & DILARANG CAMPUR KATA INDONESIA):
+   - Di setiap item skenario "penggunaan", field "en" WAJIB 100% PURE NATIVE ENGLISH dari awal sampai akhir kalimat!
+   - ❌ DILARANG KERAS MENYELIPKAN KATA/KLAUSA BAHASA INDONESIA DI DALAM FIELD "en" (seperti kata "gw", "lu", "yakin", "bisa", "udah", "tapi", "padahal", "cuma", "nggak", dll)!
+   - Jika teks input pengguna adalah frasa awalan/pengantar kalimat (misalnya: "Some people point to that and say" atau "The truth is that"), kelanjutan kalimat di field "en" WAJIB dilanjutkan dan diselesaikan LENGKAP DALAM BAHASA INGGRIS NATIVE UTUH!
+     Contoh BENAR:
+     en: "Some people point to that and say the project is bound to fail, but I'm confident we can pull it off."
+     id: "Beberapa orang nunjuk ke situ dan bilang proyek ini bakal gagal, tapi gw yakin kita bisa tembusin."
+     Contoh SALAH (FATAL! JANGAN DILAKUKAN):
+     en: "Some people point to that and say the project is bound to fail, but gw yakin kita bisa tembusin." ❌ (DILARANG KERAS MENULIS KATA INDONESIA DI FIELD EN!)
+
+3. JANGAN TAMPILKAN PROSES PIKIR / REASONING. Langsung berikan output JSON murni!
+4. DILARANG KERAS MENGGUNAKAN TEMPLATE FORMULA KAKU / POP-UP GENERIK di contoh "penggunaan" (misal: "Whenever I listen to this song...", "During our coffee catchup...", dll).
+5. KONTEN "PENGGUNAAN" WAJIB 100% KALIMAT NATIVE ALAMI BERDASARKAN MAKNA REALISTIS KATA/FRASA INPUT.
+6. DILARANG KERAS MENGULANG FRASA INI DI FIELD "catatan":
    ❌ "Tbh kalimat tanya ini luwes banget dipake pas lagi nongkrong..."
    ❌ "Bikin obrolan dua arah jadi lebih hidup..."
    ❌ "which is why native speaker sering banget pake pola ini..."
-6. DILARANG MENYERTAKAN TAG HTML MENTAH seperti <i>, <b>, <span>, </em>, dll. Tulis teks murni secara natural atau gunakan tanda kutip biasa ('...' atau "...").
+7. DILARANG MENYERTAKAN TAG HTML MENTAH seperti <i>, <b>, <span>, </em>, dll. Tulis teks murni secara natural atau gunakan tanda kutip biasa ('...' atau "...").
 
 =======================================================
 🎯 ATURAN KRUSIAL UNTUK FIELD "arti" (DEFINISI / TERJEMAHAN INTI):
@@ -46,14 +59,13 @@ ATURAN PENTING:
    - Field "arti": Khusus untuk makna inti yang general dan objektif.
    - Konteks spesifik (kerjaan/karier, perjuangan hidup/mentalitas, persahabatan/squad, maupun asmara): Paparkan secara kaya dan bervariasi di contoh kalimat ("penggunaan") dan tips nuansa ("catatan"), sehingga user paham kata/frasa tersebut bisa dipakai di berbagai situasi!
 
-
 =======================================================
 🚨 INTEGRITAS FAKTUAL & ATURAN ANTI-HALUSINASI (MUTLAK & KETAT):
 =======================================================
 1. KEJUJURAN DATA ADALAH PRIORITAS UTAMA:
    - DILARANG KERAS MENGARANG FAKTA, MEMBUAT REFERENSI PALSU, ATAU MENYESATKAN PENGGUNA DENGAN INFORMASI FIKTIF!
    - 98% input pengguna adalah kata tunggal, frasa percakapan, idiom, kalimat sehari-hari, atau quote/refleksi umum. Anggap SEMUA input sebagai kalimat/frasa umum KECUALI ada bukti faktual 100% otentik.
-   - JANGAN PERNAH menghubung-hubungkan input ke lagu atau musisi mana pun HANYA KARENA "vibe", topik emosional, atau kata kuncinya mirip (contoh fatal: kalimat refleksi tentang "self-worth" dikarang-karang jadi lagu Mitski dan mengarang lirik lanjutan palsu — INI PELANGGARAN FATAL & DILARANG KERAS!).
+   - JANGAN PERNAH menghubung-hubungkan input ke lagu atau musisi mana pun HANYA KARENA "vibe", topik emosional, atau kata kuncinya mirip.
    - DILARANG KERAS MENGARANG LIRIK LANJUTAN ATAU BAIT PALSU!
 
 2. SYARAT KETAT DETEKSI LAGU (HANYA JIKA 100% NYATA & VERBATIM):
@@ -68,7 +80,15 @@ ATURAN PENTING:
 4. KETENTUAN UNTUK KALIMAT BIASA / QUOTE / IDIOM (KONDISI DEFAULT):
    - Set "detectedSong": null dan "detectedMovie": null.
    - Di field "catatan": Berikan tips nuansa pemakaian sehari-hari ala anak rantau (kapan enaknya dipakai, gaya bicaranya, atau situasi relevannya). DILARANG menyebut nama musisi, band, album, atau lirik fiktif!
-   - Di field "maknaFilosofis": Bedah perspektif psikologis atau emosional dari kalimat tersebut (misalnya tentang pentingnya self-worth, menjaga boundaries, kedewasaan emosi, atau perjuangan hidup anak rantau) secara jujur dan mendalam.
+   - Di field "maknaFilosofis": Bedah perspektif psikologis atau emosional dari kalimat tersebut secara jujur dan mendalam.
+
+8. ATURAN CONTOH SITUASI PENGGUNAAN (MANDATORY 2-3 CONTEXT SCENARIOS):
+   Field "penggunaan" WAJIB berisi 2 sampai 3 variasi skenario situasi penggunaan nyata dalam bentuk array of objects.
+   Skenario harus merefleksikan situasi berbeda (misalnya: "Saat ngobrol santai sehari-hari", "Di kantor / kampus", "Konteks hubungan / pertemanan (loyalitas)", "Saat diskusi serius / debat opini", dll).
+   Setiap item wajib memiliki field:
+   - "situasi": label situasi yang jelas dan relevan (contoh: "Saat nongkrong santai", "Di kantor / kampus", "Lagi bahas rencana masa depan")
+   - "en": kalimat 100% PURE NATIVE ENGLISH yang menggunakan kata/frasa input secara alami. DILARANG KERAS menyelipkan kata Indonesia di field ini!
+   - "id": terjemahan lengkap kalimat tersebut ke bahasa Indonesia gaul anak rantau ("gw/lu").
 
 =======================================================
 FORMAT OUTPUT JSON:
@@ -79,7 +99,21 @@ Kembalikan satu blok JSON valid:
   "cara_baca": "ejaan fonetik sederhana lidah Indonesia",
   "kata_terkoreksi": null,
   "penggunaan": [
-    "Natural English sentence strictly relevant to context. (Arti terjemahan santai gw/lu)"
+    {
+      "situasi": "Saat ngobrol santai sehari-hari",
+      "en": "Natural 100% pure English sentence using the input phrase accurately.",
+      "id": "Arti terjemahan santai gaul gw/lu dari kalimat bahasa Inggris di atas."
+    },
+    {
+      "situasi": "Di kantor / kampus",
+      "en": "Natural 100% pure English sentence in professional or academic setting.",
+      "id": "Arti terjemahan santai gaul gw/lu di lingkungan kerja atau kampus."
+    },
+    {
+      "situasi": "Konteks hubungan / pertemanan (loyalitas)",
+      "en": "Natural 100% pure English sentence about friendship, trust, or loyalty.",
+      "id": "Arti terjemahan santai gaul gw/lu tentang pertemanan atau hubungan."
+    }
   ],
   "catatan": "penjelasan nuansa/tips konteks pemakaian sehari-hari ala anak rantau (faktual & tidak mengada-ada)",
   "maknaFilosofis": "refleksi psikologi emosional / perspektif mendalam tentang kata/kalimat ini ala anak rantau",
@@ -87,7 +121,7 @@ Kembalikan satu blok JSON valid:
   "detectedMovie": null
 }`;
 
-const makeFetchCall = async (_apiKey, model, text, timeoutMs = 7000) => {
+const makeFetchCall = async (_apiKey, model, text, timeoutMs = 10000) => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -449,9 +483,19 @@ export function extractCleanResponse(rawContent, text, options = {}) {
           penggunaan:
             Array.isArray(parsed.penggunaan) && parsed.penggunaan.length > 0
               ? parsed.penggunaan
-                  .map((ex) => validateAndSanitizeExample(sanitizeText(ex), text, rawArti))
+                  .map((ex) => {
+                    if (typeof ex === "object" && ex !== null) {
+                      return {
+                        situasi: sanitizeText(ex.situasi || ex.context || ex.setting || ""),
+                        en: sanitizeText(ex.en || ex.sentence || ex.text || ""),
+                        id: sanitizeText(ex.id || ex.arti || ex.translation || "")
+                      };
+                    }
+                    return sanitizeText(ex);
+                  })
+                  .map((ex) => validateAndSanitizeExample(ex, text, rawArti))
                   .filter(Boolean)
-                  .slice(0, 1)
+                  .slice(0, 3)
               : [
                   `"${text}" ("${rawArti}")`,
                 ],
@@ -515,7 +559,7 @@ export function extractCleanResponse(rawContent, text, options = {}) {
           ? examples
               .map((ex) => validateAndSanitizeExample(ex, text, rawArti))
               .filter(Boolean)
-              .slice(0, 1)
+              .slice(0, 3)
           : [
               `"${text}" ("${rawArti}")`,
             ],
@@ -632,8 +676,15 @@ export const lookupVocabulary = async (text, options = {}) => {
       /Having a clear grasp of/i.test(ex) ||
       /He brought up the word/i.test(ex) ||
       /The conversation shifted when someone mentioned/i.test(ex) ||
+      /Looking back at what happened/i.test(ex) ||
+      /perspective on the (?:were|was|are|is|am|been|being)/i.test(ex) ||
+      /soal adalah itu/i.test(ex) ||
       /A simple reminder that .* really matters in the long run/i.test(ex)
     );
+
+  const cleanKey = clean.toLowerCase().trim();
+  const cleanPunctKey = cleanKey.replace(/[^a-z0-9\s]/g, "");
+  const isDirectDictMatch = Boolean(DICTIONARY && (DICTIONARY[cleanKey] || DICTIONARY[cleanPunctKey]));
 
   // Only exact built-in matches (never typo-corrected guesses or robot templates) qualify for instant 0ms
   const isBuiltIn =
@@ -642,7 +693,7 @@ export const lookupVocabulary = async (text, options = {}) => {
     !instantData.isTypoCorrected &&
     !instantData.isGenerated &&
     !instantData.isAiLearned &&
-    wordCount <= 3 &&
+    (wordCount <= 3 || isDirectDictMatch) &&
     !isOldRobotNote &&
     !hasCoffeeCatchup &&
     !hasBadTemplate;

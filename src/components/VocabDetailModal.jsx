@@ -13,7 +13,7 @@ import {
   Music,
 } from "lucide-react";
 import { speakText, stopSpeech } from "../services/speech";
-import { classifyText } from "../utils/textClassifier";
+import { classifyText, sanitizeEnglishSentence } from "../utils/textClassifier";
 import CategoryIcon from "./CategoryIcon";
 
 export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab }) {
@@ -87,36 +87,86 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
   };
 
   const handleCopyFull = () => {
-    const textToCopy = `📖 *${vocab.teks_asli}* ${vocab.cara_baca ? `(${vocab.cara_baca})` : ""}\n\n*Arti:* ${vocab.arti}\n\n*Catatan:* ${vocab.catatan || "-"}\n\n— Dipelajari di Ranglish`;
+    let contohText = "";
+    if (vocab.penggunaan && vocab.penggunaan.length > 0) {
+      contohText = `\n\n*Contoh Situasi Penggunaan:*\n` + vocab.penggunaan
+        .map((ex) => {
+          const p = parseExample(ex);
+          const header = p.situasi ? `• *${p.situasi}:*\n  ` : `• `;
+          const enLine = p.en.startsWith('"') ? p.en : `"${p.en}"`;
+          const idLine = p.id ? `\n  ${p.id.startsWith('(') ? p.id : `(${p.id})`}` : "";
+          return `${header}${enLine}${idLine}`;
+        })
+        .join("\n\n");
+    }
+
+    const textToCopy = `📖 *${vocab.teks_asli}* ${vocab.cara_baca ? `(${vocab.cara_baca})` : ""}\n\n*Arti:* ${vocab.arti}${contohText}\n\n*Catatan:* ${vocab.catatan || "-"}\n\n— Dipelajari di Ranglish`;
     navigator.clipboard.writeText(textToCopy);
     setCopiedFull(true);
     setTimeout(() => setCopiedFull(false), 2000);
   };
 
-  // Helper to parse English and Indonesian lines in examples (safe for objects or strings)
+  // Helper to parse English and Indonesian lines in examples (supports situational contexts)
   const parseExample = (exampleStr) => {
-    if (!exampleStr) return { en: "", id: "" };
+    if (!exampleStr) return { situasi: "", en: "", id: "" };
+
+    // 1. If object format: { situasi, en, id }
     if (typeof exampleStr === "object") {
+      let rawEn = String(exampleStr.en || exampleStr.sentence || exampleStr.text || "").trim();
+      let rawId = String(exampleStr.id || exampleStr.arti || exampleStr.translation || "").trim();
+      let rawSituasi = String(exampleStr.situasi || exampleStr.context || exampleStr.setting || "").trim();
+
+      if (rawEn.startsWith('"') && rawEn.endsWith('"') && rawEn.length > 2) {
+        rawEn = rawEn.slice(1, -1).trim();
+      }
+
+      const origTarget = vocab?.word || vocab?.teks_asli || "";
+      rawEn = sanitizeEnglishSentence(rawEn, origTarget, rawSituasi, rawId);
+
+      let id = rawId;
+      if (id && !id.startsWith("(") && !id.endsWith(")")) {
+        id = `(${id})`;
+      }
+
+      if (rawEn.length > 0) {
+        rawEn = rawEn.charAt(0).toUpperCase() + rawEn.slice(1);
+      }
+
       return {
-        en: String(exampleStr.en || exampleStr.sentence || exampleStr.text || "").trim(),
-        id: String(exampleStr.id || exampleStr.arti || exampleStr.translation || "").trim(),
+        situasi: rawSituasi,
+        en: rawEn,
+        id
       };
     }
-    if (typeof exampleStr !== "string") return { en: String(exampleStr), id: "" };
+
+    if (typeof exampleStr !== "string") return { situasi: "", en: String(exampleStr), id: "" };
+
+    let str = exampleStr.trim();
+    let situasi = "";
     let en = "";
     let id = "";
 
-    const parts = exampleStr.split(/\((.*?)\)/);
+    // 2. Check if string has situation prefix like: "Saat nongkrong atau pesta: '...'"
+    const colonMatch = str.match(/^([A-Za-z0-9\s/(),\-—]+?):\s*(.*)$/s);
+    if (colonMatch && colonMatch[1].length < 65 && !colonMatch[1].toLowerCase().includes("http")) {
+      const candidateLabel = colonMatch[1].trim();
+      if (/^(saat|di|dalam|ketika|konteks|situasi|lingkungan|obrolan|pada)\b/i.test(candidateLabel) || candidateLabel.length <= 40) {
+        situasi = candidateLabel;
+        str = colonMatch[2].trim();
+      }
+    }
+
+    const parts = str.split(/\((.*?)\)/);
     if (parts.length >= 2) {
       en = parts[0].trim();
       id = parts[1] ? `(${parts[1].trim()})` : "";
     } else {
-      const dashParts = exampleStr.split(" - ");
+      const dashParts = str.split(" - ");
       if (dashParts.length >= 2) {
         en = dashParts[0].trim();
         id = dashParts.slice(1).join(" - ").trim();
       } else {
-        en = exampleStr.trim();
+        en = str;
       }
     }
 
@@ -128,11 +178,18 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
       }
     }
 
+    const origTarget = vocab?.word || vocab?.teks_asli || "";
+    en = sanitizeEnglishSentence(en, origTarget, situasi, id);
+
+    if (en.startsWith('"') && en.endsWith('"') && en.length > 2) {
+      en = en.slice(1, -1).trim();
+    }
+
     if (en.length > 0) {
       en = en.charAt(0).toUpperCase() + en.slice(1);
     }
 
-    return { en, id };
+    return { situasi, en, id };
   };
 
   const modalNode = (
@@ -308,12 +365,12 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
           </p>
         </div>
 
-        {/* SECTION 2: CONTOH PENGGUNAAN (CONTEXT) */}
+        {/* SECTION 2: CONTOH SITUASI PENGGUNAAN (CONTEXT) */}
         {vocab.penggunaan && vocab.penggunaan.length > 0 && (
           <div className="space-y-3 pt-2 border-t theme-border-subtle">
             <div className="text-[11px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1.5">
               <FileText className="w-4 h-4 text-amber-500" />
-              <span>CONTOH PENGGUNAAN (CONTEXT)</span>
+              <span>CONTOH SITUASI PENGGUNAAN</span>
             </div>
 
             <div className="flex flex-col gap-2.5">
@@ -321,6 +378,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                 const parsed = parseExample(ex);
                 const isCopied = copiedIndex === i;
                 const isSpeakingThis = playingExampleIndex === i;
+                const enClean = parsed.en.replace(/^["']+|["']+$/g, "").trim();
 
                 return (
                   <div
@@ -332,12 +390,21 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                     </div>
 
                     <div className="flex-1 text-[13.5px] leading-relaxed">
+                      {parsed.situasi && (
+                        <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#5842f5]/10 text-[#5842f5] dark:text-[#8c7cf0] border border-[#5842f5]/20">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#5842f5]" />
+                            {parsed.situasi}
+                          </span>
+                        </div>
+                      )}
+
                       <div className="theme-text-main font-bold">
-                        {parsed.en}
+                        {`"${enClean}"`}
                       </div>
                       {parsed.id && (
                         <div className="theme-text-muted text-xs sm:text-[13px] mt-0.5 font-normal">
-                          {parsed.id}
+                          {parsed.id.startsWith("(") ? parsed.id : `(${parsed.id})`}
                         </div>
                       )}
                     </div>
@@ -345,7 +412,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleSpeakExample(parsed.en, i)}
+                        onClick={() => handleSpeakExample(enClean, i)}
                         className={`w-9 h-9 rounded-xl border transition flex items-center justify-center shadow-2xs ${
                           isSpeakingThis
                             ? "bg-amber-500 text-white border-amber-500 font-bold shadow-md"
@@ -362,7 +429,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
 
                       <button
                         type="button"
-                        onClick={() => handleCopy(parsed.en, i)}
+                        onClick={() => handleCopy(enClean, i)}
                         className="w-9 h-9 rounded-xl border theme-border theme-bg-card theme-text-muted hover:theme-text-main hover:border-[#5842f5] flex items-center justify-center transition shadow-2xs"
                         title="Salin kalimat bahasa Inggris"
                       >

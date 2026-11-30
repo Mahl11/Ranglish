@@ -10,8 +10,6 @@ import {
   Bookmark,
   Lightbulb,
   RefreshCw,
-  RotateCw,
-  RotateCcw,
   X,
   FileText,
   Zap,
@@ -20,13 +18,7 @@ import {
   Shuffle,
   Gauge,
   ArrowRight,
-  ArrowDown,
-  ArrowUpRight,
   Share2,
-  Film,
-  Music,
-  Smartphone,
-  MessageSquare,
 } from "lucide-react";
 import {
   lookupVocabulary,
@@ -37,7 +29,7 @@ import { generateWordBreakdownFallback } from "../services/freeTranslator";
 import { speakText, stopSpeech } from "../services/speech";
 import { saveVocabItem } from "../services/storage";
 import WordBreakdownDrawer from "./WordBreakdownDrawer";
-import RantauInsightFlipCard from "./RantauInsightFlipCard";
+import MayaCompanionDrawer from "./MayaCompanionDrawer";
 import FormattedText from "./FormattedText";
 import CategoryIcon from "./CategoryIcon";
 import {
@@ -47,98 +39,39 @@ import {
   syncLearnedVocabBank,
   getInstantAnalysis,
 } from "../services/instantEngine";
-import { classifyText, sanitizeResultPayload } from "../utils/textClassifier";
+import {
+  classifyText,
+  sanitizeResultPayload,
+  detectInvalidInputType,
+  sanitizeEnglishSentence,
+} from "../utils/textClassifier";
 
-const MOVIE_DIALOGUES = [
-  "Damn, that was a close call!",
-  "You have no idea what I've been through",
-  "Cut the crap and tell me the truth",
-  "We are running out of time, make up your mind!",
-  "I knew it was too good to be true",
-  "Don't you dare walk away from me right now!",
-  "It is what it is, we gotta move on",
-  "I've got your back, no matter what happens",
-  "Why are you always giving me mixed signals?",
-  "Let's get straight to the point",
-  "I didn't sign up for this mess!",
-  "Are you out of your mind?!",
-  "I think we got off on the wrong foot",
-  "You can't just sweep this under the rug",
-  "I'm at my wit's end with this situation",
-  "I'm taking a leap of faith here",
-  "May the Force be with you, always",
-  "Why so serious? Let's put a smile on that face!",
-  "I'll be back",
-  "To infinity and beyond!",
-  "Houston, we have a problem",
+const RANDOM_VOCAB_SAMPLES = [
+  "serendipity",
+  "burnout",
+  "boundaries",
+  "overwhelmed",
+  "piece of cake",
+  "under the weather",
+  "break a leg",
+  "call it a day",
+  "blessing in disguise",
+  "touch base",
+  "in case",
+  "worth it",
+  "figure out",
+  "catch up",
+  "look forward to",
+  "bittersweet",
+  "resilient",
+  "vulnerable",
+  "perspective",
+  "genuine",
 ];
 
 const STORAGE_KEY = "ranglish_last_search";
 
-const SONG_LYRICS = [
-  "The midnight train leaves the station, but my mind is still wandering back to you",
-  "We painted constellations on the ceiling just to pretend we weren't falling apart",
-  "Raindrops tap against the glass, whispering all the promises we couldn't keep",
-  "I keep your letters tucked inside my coat, keeping me warm when winter strikes",
-  "Maybe in another skyline, our shadows wouldn't get lost in the sunset",
-  "Standing under flickering streetlamps, hoping the dawn would never come",
-  "You became my favorite melody in a city full of overwhelming noise",
-  "Tangled in quiet thoughts while the coffee cup in my hands turns cold",
-  "We built a fortress out of whispers and hopes, now watching the wind tear it down",
-  "I smiled at the sunset today, wondering if you're looking at the same horizon",
-  "Footsteps echoing through empty halls, chasing the phantom of your laughter",
-  "Halfway across the ocean, yet your voice feels closer than my own heartbeat",
-  "Holding onto faded Polaroid pictures that forgot how to feel the warmth",
-  "The clock strikes two in the morning, and the silence is playing our story on repeat",
-  "We were two drifting paper boats in a storm that was way too big for us",
-  "If memories had a scent, you'd smell like autumn rain and bittersweet goodbyes",
-  "I tried rewiring my thoughts, but every quiet corner still points back to you",
-  "Leftover traces of your perfume on the passenger seat of my rusty car",
-  "Someday we'll cross paths in a crowded café and pretend we were just strangers",
-  "I wrote a thousand unsent notes, then let the night breeze carry them away",
-  "Even beneath the darkest clouds, your smile remains my little pocket of sunshine",
-  "Drifting between yesterday's regret and tomorrow's longing for your return",
-  "We traded eternity for a fleeting moment, and I'd still do it all over again",
-  "The city sleeps in shades of neon blue, but my sleepless eyes only look for you",
-];
-
-const SLANG_FYP = [
-  "rizz",
-  "delulu",
-  "no cap",
-  "slay",
-  "gatekeep",
-  "clout",
-  "underrated",
-  "overrated",
-  "vulnerable",
-  "pet peeve",
-  "people pleaser",
-  "trauma dumping",
-];
-
-const DAILY_PHRASES = [
-  "in case",
-  "just in case",
-  "sleepwalk",
-  "sleep in",
-  "sleep on it",
-  "call it a day",
-  "break a leg",
-  "piece of cake",
-  "under the weather",
-  "spill the beans",
-  "touch base",
-  "blessing in disguise",
-  "couch potato",
-  "cheat day",
-  "binge watch",
-  "workaholic",
-  "foodie",
-  "burnout",
-];
-
-export default function VocabLookup({ onHistoryUpdated }) {
+export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
   const [inputText, setInputText] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -184,8 +117,13 @@ export default function VocabLookup({ onHistoryUpdated }) {
               res.penggunaan.some(
                 (ex) =>
                   /coffee catchup/i.test(ex) ||
+                  /Looking back at what happened/i.test(ex) ||
+                  /perspective on the (?:were|was|are|is|am|been|being)/i.test(ex) ||
+                  /soal adalah itu/i.test(ex) ||
                   /The conversation shifted when someone mentioned/i.test(ex)
               )) ||
+            (res.arti && /sulit dikalahkan/i.test(res.arti) && /hard to beat/i.test(parsed.inputText || parsed.searchedWord || "")) ||
+            (res.arti && res.arti.trim() === 'adalah' && /^(were|was|are|is)$/i.test(parsed.inputText || parsed.searchedWord || "")) ||
             (res.arti &&
               parsed.inputText &&
               res.arti.toLowerCase().trim() === parsed.inputText.toLowerCase().trim()) ||
@@ -210,6 +148,12 @@ export default function VocabLookup({ onHistoryUpdated }) {
             }
           }
 
+          const savedWord = parsed.searchedWord || parsed.inputText || "";
+          if (detectInvalidInputType(savedWord).isInvalid) {
+            localStorage.removeItem(STORAGE_KEY);
+            return null;
+          }
+
           if (isStale) {
             localStorage.removeItem(STORAGE_KEY);
             return null;
@@ -223,6 +167,7 @@ export default function VocabLookup({ onHistoryUpdated }) {
     return null;
   });
 
+  const [invalidInputWarning, setInvalidInputWarning] = useState(null);
   const [audioSpeed, setAudioSpeed] = useState("normal");
   const [isLoading, setIsLoading] = useState(false);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
@@ -238,6 +183,13 @@ export default function VocabLookup({ onHistoryUpdated }) {
   const [isLoadingBreakdown, setIsLoadingBreakdown] = useState(false);
   const [hasGeneratedBreakdown, setHasGeneratedBreakdown] = useState(false);
   const [isBreakdownDrawerOpen, setIsBreakdownDrawerOpen] = useState(false);
+  const [isMayaDrawerOpen, setIsMayaDrawerOpen] = useState(false);
+  const [mayaInitialPrompt, setMayaInitialPrompt] = useState("");
+
+  const handleOpenMayaDrawer = (prompt = "") => {
+    setMayaInitialPrompt(prompt);
+    setIsMayaDrawerOpen(true);
+  };
   const [isRegeneratingExample, setIsRegeneratingExample] = useState(false);
   const searchContainerRef = useRef(null);
   const wordBreakdownRef = useRef(null);
@@ -310,6 +262,9 @@ export default function VocabLookup({ onHistoryUpdated }) {
 
   const handleInputChange = (val) => {
     setInputText(val);
+    if (invalidInputWarning) {
+      setInvalidInputWarning(null);
+    }
     const clean = val.trim().toLowerCase();
     if (clean.length >= 2) {
       const allKeys = Object.keys(DICTIONARY);
@@ -350,6 +305,18 @@ export default function VocabLookup({ onHistoryUpdated }) {
     const target = overrideWord || inputText;
     if (!target.trim()) return;
 
+    // 🛡️ Input Guard: Detect URLs, emails, file paths, pure numbers/symbols
+    const invalidCheck = detectInvalidInputType(target.trim());
+    if (invalidCheck.isInvalid) {
+      setShowSuggestions(false);
+      setIsLoading(false);
+      setSearchedWord(target.trim());
+      setInvalidInputWarning(invalidCheck);
+      setResult(null);
+      return;
+    }
+
+    setInvalidInputWarning(null);
     setShowSuggestions(false);
     setIsLoading(true);
     setSearchedWord(target.trim());
@@ -493,14 +460,17 @@ export default function VocabLookup({ onHistoryUpdated }) {
       result.kata_terkoreksi ||
       searchedWord ||
       result.teks_asli;
-    const textToCopy = `📖 *${word}* ${result.cara_baca ? `(${result.cara_baca})` : ""}\n\n*Arti:* ${result.arti}\n\n*Contoh Penggunaan:*\n${
+    const textToCopy = `📖 *${word}* ${result.cara_baca ? `(${result.cara_baca})` : ""}\n\n*Arti:* ${result.arti}\n\n*Contoh Situasi Penggunaan:*\n${
       result.penggunaan
         ? result.penggunaan
-            .map((ex, i) => {
+            .map((ex) => {
               const p = parseExample(ex);
-              return `${i + 1}. ${p.en}\n   ${p.id || ""}`;
+              const header = p.situasi ? `• *${p.situasi}:*\n  ` : `• `;
+              const enLine = p.en.startsWith('"') ? p.en : `"${p.en}"`;
+              const idLine = p.id ? `\n  ${p.id.startsWith('(') ? p.id : `(${p.id})`}` : "";
+              return `${header}${enLine}${idLine}`;
             })
-            .join("\n")
+            .join("\n\n")
         : ""
     }\n\n*Catatan Nuansa:* ${result.catatan || "-"}\n\n— Dipelajari di Ranglish (Anak Rantau Edition)`;
 
@@ -549,33 +519,10 @@ export default function VocabLookup({ onHistoryUpdated }) {
   };
 
   const handleRandomExplore = () => {
-    const allOptions = [
-      ...MOVIE_DIALOGUES,
-      ...SONG_LYRICS,
-      ...SLANG_FYP,
-      ...DAILY_PHRASES,
-    ];
-    const pick = allOptions[Math.floor(Math.random() * allOptions.length)];
+    const candidates = RANDOM_VOCAB_SAMPLES.filter((w) => w !== searchedWord);
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
     setInputText(pick);
-    const options = SONG_LYRICS.includes(pick)
-      ? { isFromSongChip: true }
-      : MOVIE_DIALOGUES.includes(pick)
-      ? { isFromMovieChip: true }
-      : {};
-    handleLookup(pick, options);
-  };
-
-  const handleRandomCategory = (categoryArray) => {
-    const pick =
-      categoryArray[Math.floor(Math.random() * categoryArray.length)];
-    setInputText(pick);
-    const options =
-      categoryArray === SONG_LYRICS
-        ? { isFromSongChip: true }
-        : categoryArray === MOVIE_DIALOGUES
-        ? { isFromMovieChip: true }
-        : {};
-    handleLookup(pick, options);
+    handleLookup(pick, {});
   };
 
   const handleRegenerateExample = () => {
@@ -609,23 +556,71 @@ export default function VocabLookup({ onHistoryUpdated }) {
     }
   };
 
-  // Helper to parse English and Indonesian lines in examples
+  // Helper to parse English and Indonesian lines in examples (supports situational contexts)
   const parseExample = (exampleStr) => {
-    if (typeof exampleStr !== "string") return { en: exampleStr, id: "" };
+    if (!exampleStr) return { situasi: "", en: "", id: "" };
+
+    // 1. If object format: { situasi, en, id }
+    if (typeof exampleStr === "object") {
+      let rawEn = String(exampleStr.en || exampleStr.sentence || exampleStr.text || "").trim();
+      let rawId = String(exampleStr.id || exampleStr.arti || exampleStr.translation || "").trim();
+      let rawSituasi = String(exampleStr.situasi || exampleStr.context || exampleStr.setting || "").trim();
+
+      // Clean wrapping quotes from en
+      if (rawEn.startsWith('"') && rawEn.endsWith('"') && rawEn.length > 2) {
+        rawEn = rawEn.slice(1, -1).trim();
+      }
+
+      // Sanitize English sentence to remove any Indonesian code-switching leaks
+      const origTarget = result?.teks_asli || result?.word || word || "";
+      rawEn = sanitizeEnglishSentence(rawEn, origTarget, rawSituasi, rawId);
+
+      // Ensure id has parentheses
+      let id = rawId;
+      if (id && !id.startsWith("(") && !id.endsWith(")")) {
+        id = `(${id})`;
+      }
+
+      // Capitalize first character of English sentence
+      if (rawEn.length > 0) {
+        rawEn = rawEn.charAt(0).toUpperCase() + rawEn.slice(1);
+      }
+
+      return {
+        situasi: rawSituasi,
+        en: rawEn,
+        id
+      };
+    }
+
+    if (typeof exampleStr !== "string") return { situasi: "", en: String(exampleStr), id: "" };
+
+    let str = exampleStr.trim();
+    let situasi = "";
     let en = "";
     let id = "";
 
-    const parts = exampleStr.split(/\((.*?)\)/);
+    // 2. Check if string has situation prefix like: "Saat nongkrong atau pesta: '...'" or "Di kantor / kampus: ..."
+    const colonMatch = str.match(/^([A-Za-z0-9\s/(),\-—]+?):\s*(.*)$/s);
+    if (colonMatch && colonMatch[1].length < 65 && !colonMatch[1].toLowerCase().includes("http")) {
+      const candidateLabel = colonMatch[1].trim();
+      if (/^(saat|di|dalam|ketika|konteks|situasi|lingkungan|obrolan|pada)\b/i.test(candidateLabel) || candidateLabel.length <= 40) {
+        situasi = candidateLabel;
+        str = colonMatch[2].trim();
+      }
+    }
+
+    const parts = str.split(/\((.*?)\)/);
     if (parts.length >= 2) {
       en = parts[0].trim();
       id = parts[1] ? `(${parts[1].trim()})` : "";
     } else {
-      const dashParts = exampleStr.split(" - ");
+      const dashParts = str.split(" - ");
       if (dashParts.length >= 2) {
         en = dashParts[0].trim();
         id = dashParts.slice(1).join(" - ").trim();
       } else {
-        en = exampleStr.trim();
+        en = str;
       }
     }
 
@@ -638,12 +633,20 @@ export default function VocabLookup({ onHistoryUpdated }) {
       }
     }
 
+    const origTarget = result?.teks_asli || result?.word || word || "";
+    en = sanitizeEnglishSentence(en, origTarget, situasi, id);
+
+    // Clean wrapping quotes from en
+    if (en.startsWith('"') && en.endsWith('"') && en.length > 2) {
+      en = en.slice(1, -1).trim();
+    }
+
     // Capitalize first character of English sentence
     if (en.length > 0) {
       en = en.charAt(0).toUpperCase() + en.slice(1);
     }
 
-    return { en, id };
+    return { situasi, en, id };
   };
 
   return (
@@ -796,78 +799,17 @@ export default function VocabLookup({ onHistoryUpdated }) {
         )}
       </div>
 
-      {/* 5 Preset Chips */}
-      <div className="space-y-2 pt-1">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-extrabold tracking-wider text-[#5842f5] uppercase flex items-center gap-1.5">
-            <Lightbulb className="w-3.5 h-3.5 text-[#5842f5]" />
-            <span>LAGI BINGUNG MAU CARI APA? KLIK CONTOH SIAP PAKE NIH:</span>
-          </span>
-          <span className="text-[9.5px] font-extrabold px-2 py-0.5 rounded-md bg-[#5842f5]/15 text-[#5842f5] border border-[#5842f5]/30">
-            Contoh Cepat
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-          {/* Chip 1 */}
-          <button
-            type="button"
-            onClick={handleRandomExplore}
-            className="text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500/15 to-violet-500/15 hover:from-amber-500/25 hover:to-violet-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 transition-all duration-150 flex items-center gap-1.5 shadow-2xs hover:scale-[1.03] active:scale-[0.97]"
-            title="Pilih kata / dialog acak dari Bank Kosakata"
-          >
-            <Shuffle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            <span>Acak Kata Keren</span>
-          </button>
-
-          {/* Chip 2 */}
-          <button
-            type="button"
-            onClick={() => handleRandomCategory(MOVIE_DIALOGUES)}
-            title="Pilih kutipan dialog film / serial keren secara acak"
-            className="text-xs sm:text-[12.5px] font-bold px-3.5 py-1.5 rounded-full theme-bg-card hover:theme-bg-subtle border theme-border hover:border-[#5842f5] theme-text-muted hover:theme-text-main transition-all duration-150 flex items-center gap-1.5 shadow-2xs hover:scale-[1.02] active:scale-[0.98] group"
-          >
-            <Film className="w-3.5 h-3.5 text-amber-500" />
-            <span>Dialog Film Keren</span>
-            <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5] theme-text-faint group-hover:text-[#5842f5] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-          </button>
-
-          {/* Chip 3 */}
-          <button
-            type="button"
-            onClick={() => handleRandomCategory(SONG_LYRICS)}
-            title="Pilih kutipan lirik lagu favorit, romantis, & bermakna secara acak"
-            className="text-xs sm:text-[12.5px] font-bold px-3.5 py-1.5 rounded-full theme-bg-card hover:theme-bg-subtle border theme-border hover:border-[#5842f5] theme-text-muted hover:theme-text-main transition-all duration-150 flex items-center gap-1.5 shadow-2xs hover:scale-[1.02] active:scale-[0.98] group"
-          >
-            <Music className="w-3.5 h-3.5 text-pink-500" />
-            <span>Lirik Lagu Favorit</span>
-            <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5] theme-text-faint group-hover:text-[#5842f5] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-          </button>
-
-          {/* Chip 4 */}
-          <button
-            type="button"
-            onClick={() => handleRandomCategory(SLANG_FYP)}
-            title="Pilih slang gaul viral medsos & TikTok"
-            className="text-xs sm:text-[12.5px] font-bold px-3.5 py-1.5 rounded-full theme-bg-card hover:theme-bg-subtle border theme-border hover:border-[#5842f5] theme-text-muted hover:theme-text-main transition-all duration-150 flex items-center gap-1.5 shadow-2xs hover:scale-[1.02] active:scale-[0.98] group"
-          >
-            <Smartphone className="w-3.5 h-3.5 text-violet-500" />
-            <span>Slang Sosmed FYP</span>
-            <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5] theme-text-faint group-hover:text-[#5842f5] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-          </button>
-
-          {/* Chip 5 */}
-          <button
-            type="button"
-            onClick={() => handleRandomCategory(DAILY_PHRASES)}
-            title="Pilih frasa percakapan & idiom harian"
-            className="text-xs sm:text-[12.5px] font-bold px-3.5 py-1.5 rounded-full theme-bg-card hover:theme-bg-subtle border theme-border hover:border-[#5842f5] theme-text-muted hover:theme-text-main transition-all duration-150 flex items-center gap-1.5 shadow-2xs hover:scale-[1.02] active:scale-[0.98] group"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Frasa Sehari-hari</span>
-            <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5] theme-text-faint group-hover:text-[#5842f5] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
-          </button>
-        </div>
+      {/* Single Clean Random Vocab Trigger */}
+      <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+        <button
+          type="button"
+          onClick={handleRandomExplore}
+          className="group text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500/15 to-violet-500/15 hover:from-amber-500/25 hover:to-violet-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 shadow-2xs btn-tactile"
+          title="Cari kata atau idiom acak untuk dipelajari"
+        >
+          <Shuffle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 group-hover:rotate-180 transition-transform duration-300" />
+          <span>Acak Kata</span>
+        </button>
       </div>
 
       {/* Skeleton Loading State with Progressive Status */}
@@ -894,6 +836,58 @@ export default function VocabLookup({ onHistoryUpdated }) {
         </div>
       )}
 
+      {/* 🛡️ Invalid Input Guard Card (URL, Email, File Path, Pure Symbols) */}
+      {!isLoading && invalidInputWarning && (
+        <div className="theme-bg-card border-2 border-amber-500/40 rounded-[22px] p-6 sm:p-8 space-y-4 shadow-md animate-slide-up relative overflow-hidden">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/30 text-2xl">
+              {invalidInputWarning.reason === "url"
+                ? "🌐"
+                : invalidInputWarning.reason === "email"
+                ? "📧"
+                : invalidInputWarning.reason === "path"
+                ? "📁"
+                : "🔢"}
+            </div>
+            <div className="space-y-2 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-extrabold px-3 py-1 rounded-full border bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 uppercase tracking-wide">
+                  Input Ditolak Otomatis
+                </span>
+                <span className="text-xs theme-text-muted">
+                  Bukan kosakata bahasa Inggris
+                </span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-black theme-text-main">
+                {invalidInputWarning.title}
+              </h3>
+              <p className="text-sm sm:text-base leading-relaxed theme-text-main font-medium">
+                {invalidInputWarning.message}
+              </p>
+              <p className="text-xs sm:text-sm theme-text-muted font-normal pt-1">
+                💡 {invalidInputWarning.suggestion}
+              </p>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t theme-border-subtle flex items-center justify-between gap-3 flex-wrap">
+            <span className="text-xs theme-text-muted font-medium">
+              🛡️ URL / link tidak akan disimpan ke Riwayat ataupun Bank Kosakata lu.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setInputText("");
+                setInvalidInputWarning(null);
+              }}
+              className="text-xs font-bold px-3.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 dark:text-amber-200 transition shadow-2xs hover:scale-[1.02] active:scale-95 cursor-pointer"
+            >
+              Hapus &amp; Cari Kata Lain
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Result Grid — 2 Columns on Desktop */}
       {!isLoading &&
         result &&
@@ -907,7 +901,7 @@ export default function VocabLookup({ onHistoryUpdated }) {
           const classification = classifyText(activeText);
 
           return (
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-7 items-stretch animate-slide-up">
+            <div key={activeText} className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-7 items-stretch animate-page-enter">
               {/* Main Column (Left) */}
               <div className="col-main flex flex-col h-full space-y-6">
                 <div className="theme-bg-card border theme-border rounded-[22px] p-6 sm:p-8 space-y-6 theme-card-shadow relative flex-1 flex flex-col">
@@ -940,6 +934,20 @@ export default function VocabLookup({ onHistoryUpdated }) {
                           </span>
                         </button>
                       )}
+
+                      {/* Tanya Kak Maya Button */}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenMayaDrawer()}
+                        className="text-xs font-extrabold px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-500/20 via-purple-500/20 to-sky-500/20 hover:from-indigo-500/30 hover:via-purple-500/30 hover:to-sky-500/30 border border-indigo-500/35 text-indigo-700 dark:text-indigo-300 transition flex items-center gap-2 shadow-2xs hover:shadow-xs hover:scale-[1.03] active:scale-95 group cursor-pointer"
+                        title="Tanya Kak Maya tentang konteks, nuansa, atau contoh pemakaian sehari-hari"
+                      >
+                        <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-indigo-600 via-purple-600 to-sky-600 text-white flex items-center justify-center text-[10px] font-black shrink-0 shadow-2xs">
+                          M
+                        </div>
+                        <span>Tanya Maya</span>
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-500 group-hover:rotate-12 transition-transform" />
+                      </button>
 
                       <button
                         onClick={handleCopyFullCard}
@@ -1042,14 +1050,14 @@ export default function VocabLookup({ onHistoryUpdated }) {
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="text-[11px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1.5">
                           <FileText className="w-4 h-4 text-amber-500" />
-                          <span>CONTOH PENGGUNAAN (CONTEXT)</span>
+                          <span>CONTOH SITUASI PENGGUNAAN</span>
                         </div>
                         <button
                           type="button"
                           onClick={handleRegenerateExample}
                           disabled={isRegeneratingExample}
                           className="text-[11px] font-bold px-2.5 py-1 rounded-lg theme-bg-subtle hover:theme-bg-card border theme-border hover:border-amber-500/50 text-amber-700 dark:text-amber-300 transition-all flex items-center gap-1.5 shadow-2xs hover:scale-[1.02] active:scale-95 disabled:opacity-50"
-                          title="Generate variasi contoh penggunaan lain yang tetap nempel ke konteks"
+                          title="Generate variasi contoh situasi penggunaan lain yang tetap nempel ke konteks"
                         >
                           <RefreshCw
                             className={`w-3 h-3 text-amber-500 ${
@@ -1065,23 +1073,34 @@ export default function VocabLookup({ onHistoryUpdated }) {
                           const parsed = parseExample(ex);
                           const isCopied = copiedIndex === i;
                           const isSpeakingThis = playingExampleIndex === i;
+                          const enClean = parsed.en.replace(/^["']+|["']+$/g, "").trim();
 
                           return (
                             <div
                               key={i}
-                              className="flex items-start gap-3.5 theme-bg-subtle border theme-border hover:border-[#5842f5]/40 rounded-[16px] p-4 group transition duration-150 shadow-2xs"
+                              style={{ '--stagger': Math.min(i, 4) }}
+                              className="stagger-item card-interactive flex items-start gap-3.5 theme-bg-subtle border theme-border hover:border-[#5842f5]/40 rounded-[16px] p-4 group shadow-2xs"
                             >
                               <div className="w-6 h-6 rounded-lg bg-[#5842f5]/15 text-[#5842f5] text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 border border-[#5842f5]/25">
                                 {i + 1}
                               </div>
 
                               <div className="flex-1 text-[14px] leading-relaxed">
+                                {parsed.situasi && (
+                                  <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#5842f5]/10 text-[#5842f5] dark:text-[#8c7cf0] border border-[#5842f5]/20">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#5842f5]" />
+                                      {parsed.situasi}
+                                    </span>
+                                  </div>
+                                )}
+
                                 <div className="theme-text-main font-bold">
-                                  <FormattedText text={parsed.en} />
+                                  <FormattedText text={`"${enClean}"`} />
                                 </div>
                                 {parsed.id && (
                                   <div className="theme-text-muted text-xs sm:text-[13px] mt-1 font-normal">
-                                    <FormattedText text={parsed.id} />
+                                    <FormattedText text={parsed.id.startsWith("(") ? parsed.id : `(${parsed.id})`} />
                                   </div>
                                 )}
                               </div>
@@ -1092,7 +1111,7 @@ export default function VocabLookup({ onHistoryUpdated }) {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    handleSpeakExample(parsed.en, i)
+                                    handleSpeakExample(enClean, i)
                                   }
                                   className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border transition flex items-center justify-center shadow-2xs ${
                                     isSpeakingThis
@@ -1112,7 +1131,7 @@ export default function VocabLookup({ onHistoryUpdated }) {
                                 {/* Copy Sentence Button */}
                                 <button
                                   type="button"
-                                  onClick={() => handleCopy(parsed.en, i)}
+                                  onClick={() => handleCopy(enClean, i)}
                                   className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl border theme-border theme-bg-card theme-text-muted hover:theme-text-main hover:border-[#5842f5] flex items-center justify-center transition shadow-2xs"
                                   title="Salin kalimat bahasa Inggris"
                                   aria-label="Salin kalimat bahasa Inggris"
@@ -1218,15 +1237,32 @@ export default function VocabLookup({ onHistoryUpdated }) {
                   </button>
                 </div>
 
-                {/* COMBINED 3D FLIP CARD: Catatan Anak Rantau & Makna Psikologi Rasa */}
+                {/* CLEAN STATIC CARD: Catatan Anak Rantau (+ Makna Filosofis if present) */}
                 {(result.catatan || result.maknaFilosofis) && (
-                  <div className="flex-1 flex flex-col min-h-0">
-                    <RantauInsightFlipCard
-                      tips={result.catatan}
-                      maknaFilosofis={result.maknaFilosofis}
-                      isSong={result.classification?.type === "song" || !!result.detectedSong}
-                      isMovie={result.classification?.type === "movie" || !!result.detectedMovie}
-                    />
+                  <div className="tip-box p-5 sm:p-6 space-y-4 rounded-[22px] border theme-border theme-card-shadow">
+                    {result.catatan && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-[13px] font-extrabold text-amber-600 dark:text-amber-400">
+                          <Lightbulb className="w-4 h-4 shrink-0 text-amber-500" />
+                          <span>Catatan Anak Rantau</span>
+                        </div>
+                        <p className="text-xs sm:text-[13px] leading-[1.8] font-normal theme-text-main whitespace-pre-line">
+                          <FormattedText text={result.catatan} />
+                        </p>
+                      </div>
+                    )}
+
+                    {result.maknaFilosofis && (
+                      <div className="space-y-2 pt-3 border-t border-amber-500/20">
+                        <div className="flex items-center gap-2 text-[13px] font-extrabold text-[#5842f5] dark:text-[#c7d2fe]">
+                          <Sparkles className="w-4 h-4 shrink-0 text-[#5842f5] dark:text-[#a5b4fc]" />
+                          <span>Makna &amp; Psikologi Rasa</span>
+                        </div>
+                        <p className="text-xs sm:text-[13px] leading-[1.8] font-normal theme-text-main whitespace-pre-line">
+                          <FormattedText text={result.maknaFilosofis} />
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1247,6 +1283,18 @@ export default function VocabLookup({ onHistoryUpdated }) {
         breakdown={wordBreakdown}
         isLoading={isLoadingBreakdown}
         onRegenerate={handleGenerateBreakdown}
+      />
+
+      {/* Slide-over Drawer: Tanya Kak Maya Companion */}
+      <MayaCompanionDrawer
+        isOpen={isMayaDrawerOpen}
+        onClose={() => {
+          setIsMayaDrawerOpen(false);
+          setMayaInitialPrompt("");
+        }}
+        vocabItem={result}
+        initialPrompt={mayaInitialPrompt}
+        onNavigateTab={onNavigateTab}
       />
     </div>
   );

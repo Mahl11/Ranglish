@@ -29,15 +29,16 @@ function checkRateLimit(ip) {
  */
 async function callGemini(systemPrompt, userPrompt, apiKey) {
   const models = [
-    "gemini-3.7-flash",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
+    "gemini-flash-latest",
     "gemini-3.5-flash",
-    "gemini-2.5-flash",
   ];
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     try {
       const response = await fetch(

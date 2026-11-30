@@ -221,8 +221,102 @@ export const DICTIONARY = {
   },
 
   // =========================================================================
+  // 📚 ESSENTIAL AUXILIARY & LINKING VERBS (TO BE)
+  // =========================================================================
+  'were': {
+    arti: 'To be bentuk lampau (past tense) dari "are" untuk subjek you, we, they, jamak, atau pengandaian (if I were...)',
+    cara_baca: 'wer',
+    penggunaan: [
+      'Where were you last night? We were looking for you everywhere! (Tadi malem lu di mana? Kita nyariin lu ke mana-mana!)',
+      'They were so happy when they heard the good news. (Mereka seneng banget pas denger kabar baik itu.)',
+      'If I were in your position, I would take that opportunity right away. (Kalo gw ada di posisi lu, gw bakal langsung ambil kesempatan emas itu.)'
+    ],
+    catatan: 'To be bentuk lampau (past tense). Pasangannya wajib: "you were", "we were", "they were", atau benda jamak (plural). Inget: sekarang pake "are", masa lalu pake "were"! Ada juga aturan unik "If I were you..." (bukan "was") khusus untuk kalimat pengandaian/imajinasi.'
+  },
+  'was': {
+    arti: 'To be bentuk lampau (past tense) dari "am / is" untuk subjek tunggal (I, he, she, it)',
+    cara_baca: 'wuz',
+    penggunaan: [
+      'I was at home all day yesterday. (Kemarin seharian gw di rumah aja.)',
+      'She was really surprised to see everyone there. (Dia kaget banget ngeliat semua orang ada di sana.)',
+      'It was such a memorable experience for all of us. (Itu pengalaman yang berkesan banget buat kita semua.)'
+    ],
+    catatan: 'To be lampau untuk subjek tunggal: "I was", "he was", "she was", "it was". Dipakai buat menyatakan kondisi, profesi, atau keberadaan di masa lalu (kemarin, tadi, dulu). Bedanya sama were: tunggal pake "was", jamak & you pake "were".'
+  },
+  'are': {
+    arti: 'To be masa kini (present tense) untuk subjek you, we, they, atau jamak',
+    cara_baca: 'ahr',
+    penggunaan: [
+      'Are you ready to head out now? (Lu udah siap berangkat sekarang?)',
+      'We are so grateful for all your support. (Kita bersyukur banget atas semua dukungan lu.)',
+      'They are always supportive of our ideas. (Mereka selalu ngedukung ide-ide kita.)'
+    ],
+    catatan: 'To be masa kini (present tense). Wajib dipake buat "you are", "we are", "they are", dan kata benda jamak (misal: "my friends are...").'
+  },
+  'is': {
+    arti: 'To be masa kini (present tense) untuk subjek tunggal ketiga (he, she, it)',
+    cara_baca: 'iz',
+    penggunaan: [
+      'She is always punctual for every single meeting. (Dia selalu tepat waktu di setiap pertemuan.)',
+      'Everything is going according to plan so far. (Sejauh ini semuanya berjalan sesuai rencana.)',
+      'He is one of the kindest people I know. (Dia salah satu orang paling baik yang pernah gw kenal.)'
+    ],
+    catatan: 'To be dasar masa kini untuk subjek tunggal ("he is", "she is", "it is"). Menghubungkan subjek dengan kata sifat, profesi, atau kondisi.'
+  },
+  'am': {
+    arti: 'To be masa kini (present tense) khusus untuk subjek "I" (saya / gue)',
+    cara_baca: 'am',
+    penggunaan: [
+      'I am so excited for this weekend. (Gw semangat banget nungguin akhir pekan ini.)',
+      'I am currently working on a new project. (Gw lagi ngerjain proyek baru sekarang.)',
+      'Here I am, ready to help you out. (Nih gw ada di sini, siap bantuin lu.)'
+    ],
+    catatan: 'To be paling eksklusif di bahasa Inggris karena HANYA bisa dipasangkan dengan kata ganti orang pertama tunggal: "I am" (atau disingkat "I\'m").'
+  },
+  'been': {
+    arti: 'Bentuk ketiga (past participle) dari to be — menyatakan telah berada / sudah terjadi / pernah',
+    cara_baca: 'bin',
+    penggunaan: [
+      'How have you been lately? (Gimana kabar lu akhir-akhir ini?)',
+      'I have been waiting here for almost an hour. (Gw udah nunggu di sini hampir sejam.)',
+      'She has been to Bali three times already. (Dia udah pernah ke Bali tiga kali.)'
+    ],
+    catatan: 'Bentuk ketiga (V3) dari to be. Selalu nempel setelah kata kerja bantu "have", "has", atau "had" (Present Perfect / Past Perfect).'
+  },
+  'being': {
+    arti: 'Bentuk continuous (-ing) dari to be — sedang bersikap / sedang dalam kondisi / bentuk pasif continuous',
+    cara_baca: 'bee-ing',
+    penggunaan: [
+      'Why are you being so quiet today? (Kenapa lu tumben diem banget hari ini?)',
+      'The car is currently being repaired at the workshop. (Mobilnya lagi dibenerin di bengkel sekarang.)',
+      'Thank you for being so patient with me. (Makasih ya udah begitu sabar ngadepin gw.)'
+    ],
+    catatan: 'Bentuk continuous to be. Sering dipake saat seseorang "sedang bertingkah/bersikap" di luar kebiasaannya ("you are being silly"), atau dalam kalimat pasif continuous ("is being repaired").'
+  },
+
+  // =========================================================================
   // 1. 🔥 TOP VIRAL SOCIAL MEDIA, TIKTOK & GEN Z STREET SLANG
   // =========================================================================
+  'hard to beat': {
+    arti: 'Tiada tandingannya / paling juara / gak ada lawan!',
+    cara_baca: 'hahrd too beet',
+    penggunaan: [
+      'A hot cup of coffee on a rainy morning is hard to beat. (Secangkir kopi panas pas lagi hujan tuh beneran gak ada lawannya.)',
+      'When it comes to comfort food, pancakes are hard to beat. (Kalo urusan makanan yang memanjakan lidah, pancake emang tiada tandingannya.)',
+      'For that price and quality, this local spot is hard to beat. (Buat harga dan kualitas segitu, tempat makan ini susah banget dicari tandingannya.)'
+    ],
+    catatan: 'Idiom native speaker buat menggambarkan sesuatu yang kualitas, rasa, atau kepuasannya paling top tier sampai susah ditandingi. Kata "beat" di sini bukan ngalahin di ring tinju ya, tapi kiasan untuk "menandingi / menyaingi".'
+  },
+  'pancakes are hard to beat': {
+    arti: 'Pancake emang tiada tandingannya / paling juara / gak ada lawan!',
+    cara_baca: 'pan-keyks ahr hahrd too beet',
+    penggunaan: [
+      'When it comes to a weekend breakfast, warm fluffy pancakes are hard to beat. (Kalo urusan sarapan akhir pekan, pancake hangat yang lembut tuh emang tiada tandingannya.)',
+      'On a lazy Sunday morning, pancakes are hard to beat. (Pas santai Minggu pagi, pancake tuh beneran gak ada lawan.)',
+      'Nothing beats homemade waffles, but honestly, pancakes are hard to beat too. (Gak ada yang ngalahin wafel rumahan sih, tapi jujur pancake juga paling juara.)'
+    ],
+    catatan: 'Frasa idiomatis populer yang sering diucapkan native speaker saat menikmati sarapan santai. Menggabungkan makanan sarapan klasik (pancakes) dengan idiom "hard to beat" (tiada duanya / sulit dicari tandingannya).'
+  },
   'in case': {
     arti: 'Jaga-jaga / untuk mengantisipasi kalau-kalau terjadi sesuatu',
     cara_baca: 'in keys',
@@ -3188,14 +3282,20 @@ export function syncLearnedVocabBank() {
         const lower = k.toLowerCase();
         const item = learned[k];
         const hasBadTemplate =
-          item?.penggunaan &&
-          Array.isArray(item.penggunaan) &&
-          item.penggunaan.some((ex) =>
-            /Basically,\s+just\s+focus\s+on/i.test(ex) ||
-            /Having a clear grasp of/i.test(ex) ||
-            /He brought up the word/i.test(ex) ||
-            /A simple reminder that .* really matters in the long run/i.test(ex)
-          );
+          (item?.penggunaan &&
+            Array.isArray(item.penggunaan) &&
+            item.penggunaan.some((ex) =>
+              /Basically,\s+just\s+focus\s+on/i.test(ex) ||
+              /Having a clear grasp of/i.test(ex) ||
+              /He brought up the word/i.test(ex) ||
+              /The conversation shifted when someone mentioned/i.test(ex) ||
+              /Looking back at what happened/i.test(ex) ||
+              /perspective on the (?:were|was|are|is|am|been|being)/i.test(ex) ||
+              /soal adalah itu/i.test(ex) ||
+              /A simple reminder that .* really matters in the long run/i.test(ex)
+            )) ||
+          (item?.arti && /sulit dikalahkan/i.test(item.arti) && /hard to beat/i.test(k)) ||
+          (item?.arti && item.arti.trim() === 'adalah' && /^(were|was|are|is)$/i.test(k));
         if (!hasBadTemplate) {
           if (!DICTIONARY[lower] || DICTIONARY[lower].isAiLearned) {
             DICTIONARY[lower] = item;
