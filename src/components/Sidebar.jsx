@@ -2,29 +2,65 @@ import React, { useState, useEffect } from 'react';
 import { 
   BookOpen, 
   Clock, 
-  Edit3, 
   MessageSquare, 
-  Settings, 
+  GraduationCap,
+  Mic,
+  Flame,
   Sun, 
   Moon, 
-  Coffee 
+  Coffee,
+  Settings,
 } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
+import {
+  POINTER_EFFECTS_EVENT,
+  POINTER_EFFECT_ITEMS,
+  getPointerEffectsSettings,
+  getPrefersReducedMotion,
+} from './PointerEffects/settings';
 
-export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenSettings }) {
+const THEME_LABELS = {
+  standar: 'Standar',
+  malam: 'Malam',
+  kalem: 'Kalem',
+};
+
+function getActiveEffectCount(pointerSettings) {
+  if (getPrefersReducedMotion() || !pointerSettings?.enabled) return 0;
+  return POINTER_EFFECT_ITEMS.filter((item) => pointerSettings[item.id]).length;
+}
+
+export default function Sidebar({
+  activeTab,
+  setActiveTab,
+  historyCount,
+  streakCount = 0,
+  practiceClearedCount = 0,
+  prepDoneCount = 0,
+  onOpenSettings,
+}) {
   const [currentTheme, setCurrentTheme] = useState('standar');
+  const [activeEffectCount, setActiveEffectCount] = useState(0);
 
   useEffect(() => {
     setCurrentTheme(getAppTheme());
+    setActiveEffectCount(getActiveEffectCount(getPointerEffectsSettings()));
 
     const handleThemeChange = (e) => {
       if (e.detail) {
         setCurrentTheme(e.detail);
       }
     };
+    const handlePointerEffectsChange = (e) => {
+      setActiveEffectCount(getActiveEffectCount(e.detail || getPointerEffectsSettings()));
+    };
 
     window.addEventListener('ranglish_theme_changed', handleThemeChange);
-    return () => window.removeEventListener('ranglish_theme_changed', handleThemeChange);
+    window.addEventListener(POINTER_EFFECTS_EVENT, handlePointerEffectsChange);
+    return () => {
+      window.removeEventListener('ranglish_theme_changed', handleThemeChange);
+      window.removeEventListener(POINTER_EFFECTS_EVENT, handlePointerEffectsChange);
+    };
   }, []);
 
   const handleSelectTheme = (theme) => {
@@ -42,28 +78,36 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
       badge: null
     },
     {
+      id: 'latihan',
+      label: 'Latihan',
+      icon: GraduationCap,
+      count: null,
+      disabled: false,
+      badge: practiceClearedCount > 0 ? `${practiceClearedCount}/10` : 'Baru'
+    },
+    {
+      id: 'speaking',
+      label: 'Speaking',
+      icon: Mic,
+      count: null,
+      disabled: false,
+      badge: prepDoneCount > 0 ? `${prepDoneCount}/12` : 'PREP'
+    },
+    {
+      id: 'chat',
+      label: 'Kak Maya',
+      icon: MessageSquare,
+      count: null,
+      disabled: false,
+      badge: '95% EN'
+    },
+    {
       id: 'riwayat',
       label: 'Riwayat',
       icon: Clock,
       count: historyCount > 0 ? historyCount : null,
       disabled: false,
       badge: null
-    },
-    {
-      id: 'writing',
-      label: 'Menulis',
-      icon: Edit3,
-      count: null,
-      disabled: false,
-      badge: 'Soon'
-    },
-    {
-      id: 'chat',
-      label: 'Chat AI',
-      icon: MessageSquare,
-      count: null,
-      disabled: false,
-      badge: 'Soon'
     }
   ];
 
@@ -74,7 +118,7 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
     <aside className="hidden lg:flex flex-col w-[240px] h-screen sticky top-0 theme-bg-sidebar border-r theme-border p-5 shrink-0 select-none z-30 transition-colors">
       {/* Brand Header */}
       <div className="flex items-center gap-3 px-1 pb-5 mb-2 border-b theme-border-subtle">
-        <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] flex items-center justify-center font-extrabold text-lg text-white shrink-0 shadow-md shadow-indigo-500/20">
+        <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] flex items-center justify-center font-extrabold text-lg text-white shrink-0 shadow-md shadow-indigo-500/20 hover:rotate-6 transition-transform duration-200">
           R
         </div>
         <div>
@@ -91,8 +135,17 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
       </div>
 
       {/* Navigation Menu */}
-      <div className="text-[10.5px] font-bold tracking-wider theme-text-faint px-2.5 mb-2 uppercase">
-        Menu Utama
+      <div className="flex items-center justify-between px-2.5 mb-2">
+        <span className="text-[10.5px] font-bold tracking-wider theme-text-faint uppercase">
+          Menu Utama
+        </span>
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-amber-500/15 text-amber-600 border border-amber-500/30"
+          title="Daily Streak Latihan"
+        >
+          <Flame className={`w-3 h-3 text-amber-500 fill-amber-500 ${streakCount > 0 ? 'animate-flame-flicker' : ''}`} />
+          <span>{streakCount} hari</span>
+        </span>
       </div>
       
       <nav className="flex flex-col gap-1.5">
@@ -110,7 +163,7 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
                   : 'theme-text-muted hover:theme-text-main hover:bg-[var(--border-subtle)]'
               }`}
             >
-              <Icon className={`w-4 h-4 shrink-0 transition-colors ${
+              <Icon className={`w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
                 isActive ? 'text-white' : 'theme-text-muted group-hover:theme-text-main'
               }`} />
 
@@ -127,11 +180,13 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
                 </span>
               )}
 
-              {/* Soon Tag */}
+              {/* Soon / New Tag */}
               {item.badge && (
                 <span className={`text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-md border ${
                   isActive
                     ? 'bg-white/20 border-white/30 text-white'
+                    : item.badge === 'Baru'
+                    ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
                     : 'theme-bg-subtle theme-border theme-text-faint'
                 }`}>
                   {item.badge}
@@ -143,15 +198,32 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
       </nav>
 
       {/* Footer / Theme Quick Toggle & Settings */}
-      <div className="mt-auto pt-4 border-t theme-border-subtle space-y-3">
+      <div className="mt-auto pt-4 border-t theme-border-subtle space-y-2.5">
+        <button
+          type="button"
+          onClick={() => onOpenSettings?.()}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-2xl theme-bg-subtle hover:theme-bg-card border theme-border hover:border-[#5842f5]/40 transition text-xs font-bold theme-text-main cursor-pointer group"
+        >
+          <span className="flex items-center gap-2">
+            <Settings className="w-4 h-4 text-[#5842f5] group-hover:rotate-45 transition-transform duration-300" />
+            <span>Pengaturan</span>
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/25">
+            {activeEffectCount > 0
+              ? `${THEME_LABELS[currentTheme] || 'Standar'} · ${activeEffectCount}✨`
+              : THEME_LABELS[currentTheme] || 'Standar'}
+          </span>
+        </button>
+
         {/* Quick Theme Toggle with Smooth Sliding Indicator */}
         <div className="relative flex items-center p-1 rounded-full border theme-border theme-bg-subtle">
           {/* Sliding Pill Indicator */}
           <div 
-            className="absolute top-1 bottom-1 w-[calc(33.333%-2.66px)] rounded-full theme-bg-card theme-card-shadow transition-transform duration-300 ease-out border theme-border"
+            className="absolute top-1 bottom-1 rounded-full theme-bg-card theme-card-shadow transition-transform duration-300 ease-out border theme-border"
             style={{ 
               left: '4px',
-              transform: `translateX(${indicatorIndex * 100}%) translateX(${indicatorIndex * 4}px)` 
+              width: 'calc((100% - 8px) / 3)',
+              transform: `translateX(${indicatorIndex * 100}%)` 
             }}
           />
 
@@ -194,16 +266,6 @@ export default function Sidebar({ activeTab, setActiveTab, historyCount, onOpenS
             <Coffee className="w-4 h-4" />
           </button>
         </div>
-
-        {/* Single Settings Button */}
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="w-full flex items-center gap-2.5 p-2.5 rounded-xl border theme-border theme-bg-card hover:border-[#5842f5] theme-text-muted hover:theme-text-main transition text-[13px] font-bold relative group shadow-2xs"
-        >
-          <Settings className="w-4 h-4 theme-text-muted group-hover:text-[#5842f5] transition-colors" />
-          <span>Pengaturan</span>
-        </button>
       </div>
     </aside>
   );

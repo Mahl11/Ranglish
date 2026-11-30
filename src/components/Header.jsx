@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Sun, Moon, Coffee } from 'lucide-react';
+import { Sun, Moon, Coffee, Flame, Settings } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
 
-export default function Header({ onOpenSettings }) {
+export default function Header({ streakCount = 0, onOpenSettings }) {
   const [currentTheme, setCurrentTheme] = useState('standar');
 
   useEffect(() => {
@@ -32,7 +32,7 @@ export default function Header({ onOpenSettings }) {
           <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] flex items-center justify-center font-extrabold text-white text-base shadow-sm">
             R
           </div>
-          
+
           <div>
             <div className="flex items-center space-x-1.5">
               <h1 className="font-extrabold text-lg tracking-tight theme-text-main font-sans">
@@ -48,14 +48,22 @@ export default function Header({ onOpenSettings }) {
           </div>
         </div>
 
-        {/* Action Controls: Quick Theme Toggle & Settings */}
+        {/* Action Controls: Daily Streak & Quick Theme Toggle */}
         <div className="flex items-center space-x-2">
+          <div
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-amber-500/15 text-amber-600 border border-amber-500/30 text-xs font-extrabold"
+            title="Daily Streak Latihan"
+          >
+            <Flame className={`w-3.5 h-3.5 text-amber-500 fill-amber-500 ${streakCount > 0 ? 'animate-flame-flicker' : ''}`} />
+            <span>{streakCount}</span>
+          </div>
+
           <button
             type="button"
             onClick={cycleTheme}
             aria-label="Ganti mode tampilan"
             title={`Mode saat ini: ${currentTheme}. Klik untuk ganti.`}
-            className="p-2 rounded-xl theme-bg-subtle hover:theme-bg-card theme-text-main border theme-border transition flex items-center justify-center"
+            className="p-2 rounded-xl theme-bg-subtle hover:theme-bg-card theme-text-main border theme-border transition active:scale-90 flex items-center justify-center"
           >
             {currentTheme === 'standar' && <Sun className="w-4 h-4 text-[#5842f5]" />}
             {currentTheme === 'malam' && <Moon className="w-4 h-4 text-[#7c6cf0]" />}
@@ -64,11 +72,12 @@ export default function Header({ onOpenSettings }) {
 
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="p-2 rounded-xl theme-bg-subtle hover:theme-bg-card theme-text-main border theme-border transition flex items-center justify-center shadow-2xs"
-            title="Pengaturan Tema & Model AI"
+            onClick={() => onOpenSettings?.()}
+            aria-label="Buka pengaturan"
+            title="Pengaturan tampilan & efek pointer"
+            className="p-2 rounded-xl theme-bg-subtle hover:theme-bg-card theme-text-main border theme-border transition active:scale-90 flex items-center justify-center"
           >
-            <Settings className="w-4 h-4 theme-text-muted" />
+            <Settings className="w-4 h-4 text-[#5842f5]" />
           </button>
         </div>
       </div>

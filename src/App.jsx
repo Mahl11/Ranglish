@@ -1,34 +1,82 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy } from "react";
 import Header from "./components/Header";
 import Sidebar from "./components/Sidebar";
 import BottomNav from "./components/BottomNav";
 import VocabLookup from "./components/VocabLookup";
-import HistoryList from "./components/HistoryList";
+import QuickVocabDrawer from "./components/QuickVocabDrawer";
 import SettingsModal from "./components/SettingsModal";
-import PhasePreview from "./components/PhasePreview";
+import PointerEffects from "./components/PointerEffects";
 import { getVocabHistory } from "./services/storage";
-import { VocabSearchProvider } from "./context/VocabSearchContext";
+import {
+  getPracticeProgress,
+  getEffectiveStreak,
+  getClearedCount,
+  getPrepCompletedCount,
+} from "./services/practiceStorage";
+
+const HistoryList = lazy(() => import("./components/HistoryList"));
+const PracticeHub = lazy(() => import("./components/practice/PracticeHub"));
+const SpeakingHub = lazy(() => import("./components/practice/SpeakingHub"));
+const ChatPractice = lazy(() => import("./components/ChatPractice"));
+
+function TabLoadingFallback() {
+  return (
+    <div className="theme-bg-card border theme-border rounded-3xl p-8 theme-card-shadow flex items-center justify-center gap-3 max-w-md mx-auto my-8">
+      <div className="w-5 h-5 rounded-full border-2 border-[#5842f5] border-t-transparent animate-spin" />
+      <span className="text-sm font-bold theme-text-muted">Memuat halaman...</span>
+    </div>
+  );
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("vocab");
+  const [historyCount, setHistoryCount] = useState(() => getVocabHistory().length);
+  const [streakCount, setStreakCount] = useState(() =>
+    getEffectiveStreak(getPracticeProgress())
+  );
+  const [practiceClearedCount, setPracticeClearedCount] = useState(() =>
+    getClearedCount(getPracticeProgress())
+  );
+  const [prepDoneCount, setPrepDoneCount] = useState(() =>
+    getPrepCompletedCount(getPracticeProgress())
+  );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [historyCount, setHistoryCount] = useState(0);
 
   const refreshHistoryCount = () => {
     const history = getVocabHistory();
     setHistoryCount(history.length);
   };
 
-  useEffect(() => {
-    refreshHistoryCount();
+  const refreshPracticeStats = () => {
+    const progress = getPracticeProgress();
+    setStreakCount(getEffectiveStreak(progress));
+    setPracticeClearedCount(getClearedCount(progress));
+    setPrepDoneCount(getPrepCompletedCount(progress));
+  };
 
+  useEffect(() => {
     const handleUpdate = () => {
       refreshHistoryCount();
     };
 
+    const handlePracticeUpdate = () => {
+      refreshPracticeStats();
+    };
+
     window.addEventListener("ranglish_history_changed", handleUpdate);
-    return () =>
+    window.addEventListener("ranglish_practice_changed", handlePracticeUpdate);
+    const handleSwitchTab = (e) => {
+      if (e.detail?.tab) {
+        setActiveTab(e.detail.tab);
+      }
+    };
+    window.addEventListener("ranglish_switch_tab", handleSwitchTab);
+
+    return () => {
       window.removeEventListener("ranglish_history_changed", handleUpdate);
+      window.removeEventListener("ranglish_practice_changed", handlePracticeUpdate);
+      window.removeEventListener("ranglish_switch_tab", handleSwitchTab);
+    };
   }, []);
 
   const handleSelectVocabFromHistory = (item) => {
@@ -50,75 +98,79 @@ export default function App() {
   };
 
   return (
-    <VocabSearchProvider>
-      <div className="min-h-screen theme-bg-app theme-text-main flex flex-col lg:grid lg:grid-cols-[240px_1fr] antialiased transition-colors">
-        {/* Desktop Sidebar (visible on lg+ screens) */}
-        <Sidebar
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          historyCount={historyCount}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
+    <div className="min-h-screen theme-bg-app theme-text-main flex flex-col lg:grid lg:grid-cols-[240px_1fr] antialiased transition-colors">
+      {/* Desktop Sidebar (visible on lg+ screens) */}
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        historyCount={historyCount}
+        streakCount={streakCount}
+        practiceClearedCount={practiceClearedCount}
+        prepDoneCount={prepDoneCount}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
 
-        {/* Mobile Top Header (visible only on mobile) */}
-        <Header onOpenSettings={() => setIsSettingsOpen(true)} />
+      {/* Mobile Top Header (visible only on mobile) */}
+      <Header
+        streakCount={streakCount}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
 
-        {/* Main Content Area */}
-        <main className="flex-1 max-w-[1140px] w-full mx-auto px-4 py-6 sm:px-8 lg:px-12 lg:py-8 pb-28 lg:pb-16 overflow-y-auto">
+      {/* Main Content Area */}
+      <main
+        className={`flex-1 w-full overflow-y-auto ${
+          activeTab === "chat"
+            ? "px-3 sm:px-5 lg:px-6 py-4 lg:py-5 pb-20 lg:pb-6 max-w-[1920px]"
+            : activeTab === "latihan"
+            ? "max-w-[1260px] mx-auto px-4 py-6 sm:px-8 lg:px-10 lg:py-8 pb-36 lg:pb-24"
+            : "max-w-[1140px] mx-auto px-4 py-6 sm:px-8 lg:px-12 lg:py-8 pb-36 lg:pb-32"
+        }`}
+      >
+        <div key={activeTab} className="animate-page-enter">
           {activeTab === "vocab" && (
-            <VocabLookup onHistoryUpdated={refreshHistoryCount} />
-          )}
-
-          {activeTab === "riwayat" && (
-            <HistoryList
-              onHistoryChanged={refreshHistoryCount}
-              onSelectVocab={handleSelectVocabFromHistory}
+            <VocabLookup
+              onHistoryUpdated={refreshHistoryCount}
+              onNavigateTab={setActiveTab}
             />
           )}
 
-          {activeTab === "writing" && (
-            <PhasePreview
-              title="Writing Checker (Anak Rantau Persona)"
-              phase="Fase 3"
-              description="Koreksi grammar & gaya penulisan bahasa Inggris dari tulisan/paragraf kamu dengan penjelasan santai & blak-blakan ala teman dekat."
-              features={[
-                "AI mengecek grammar, pilihan kata (word choice), dan naturalness.",
-                'Penjelasan menggunakan bahasa santai + filler words ("sih", "gitu", "anjir", "wkwk").',
-                "Koreksi tulisan tetap dalam Bahasa Inggris, penjelasan dalam Bahasa Indonesia santai.",
-              ]}
-            />
-          )}
+          <Suspense fallback={<TabLoadingFallback />}>
+            {activeTab === "riwayat" && (
+              <HistoryList
+                onHistoryChanged={refreshHistoryCount}
+                onSelectVocab={handleSelectVocabFromHistory}
+              />
+            )}
 
-          {activeTab === "chat" && (
-            <PhasePreview
-              title="Chat AI Practice (Anak Rantau)"
-              phase="Fase 4"
-              description="Ngobrol santai langsung dengan AI native speaker yang paham kultur Indonesia untuk melatih percakapan sehari-hari."
-              features={[
-                "Simulasi percakapan real-time dengan feedback instan.",
-                "Topik obrolan seputar kehidupan kuliah/kerja di luar negeri.",
-                "Tips pelafalan dan pilihan kata yang lebih natural.",
-              ]}
-            />
-          )}
-        </main>
+            {activeTab === "latihan" && <PracticeHub />}
 
-        {/* Mobile Bottom Navigation (visible only on mobile) */}
-        <BottomNav
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          historyCount={historyCount}
-        />
+            {activeTab === "speaking" && <SpeakingHub />}
 
-        {/* Settings Modal */}
-        <SettingsModal
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          onSaveSuccess={() => {
-            refreshHistoryCount();
-          }}
-        />
-      </div>
-    </VocabSearchProvider>
+            {activeTab === "chat" && <ChatPractice />}
+          </Suspense>
+        </div>
+      </main>
+
+      {/* Floating Quick Vocab Search Drawer (on Latihan, Speaking, Kak Maya tabs) */}
+      <QuickVocabDrawer
+        activeTab={activeTab}
+        onHistoryUpdated={refreshHistoryCount}
+        onOpenFullVocab={handleSelectVocabFromHistory}
+      />
+
+      {/* Mobile Bottom Navigation (visible only on mobile) */}
+      <BottomNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        historyCount={historyCount}
+      />
+
+      {/* Settings Modal & Optional Pointer Effects Module */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
+      <PointerEffects />
+    </div>
   );
 }

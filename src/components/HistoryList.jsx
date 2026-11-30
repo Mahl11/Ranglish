@@ -35,7 +35,7 @@ import {
 } from "../services/supabase";
 
 export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(() => getVocabHistory());
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [playingId, setPlayingId] = useState(null);
@@ -63,7 +63,6 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
   };
 
   useEffect(() => {
-    loadHistory();
     fetchCloudCount();
 
     const handleUpdate = () => {
@@ -350,14 +349,15 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredHistory.map((item) => {
+          {filteredHistory.map((item, idx) => {
             const classification = classifyText(item.teks_asli);
 
             return (
               <div
                 key={item.id}
+                style={{ '--stagger': Math.min(idx, 8) }}
                 onClick={() => setSelectedVocab(item)}
-                className="group theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 transition duration-200 cursor-pointer relative theme-card-shadow active:scale-[0.99]"
+                className="stagger-item card-interactive group theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 cursor-pointer relative theme-card-shadow active:scale-[0.99]"
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
