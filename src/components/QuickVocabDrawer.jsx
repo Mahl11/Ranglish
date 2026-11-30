@@ -1,0 +1,1018 @@
+import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import {
+  Search,
+  X,
+  Volume2,
+  VolumeX,
+  BookOpen,
+  Check,
+  Copy,
+  Lightbulb,
+  FileText,
+  Sparkles,
+  ExternalLink,
+  Clock,
+  Gauge,
+  AlertTriangle,
+  GripVertical,
+} from "lucide-react";
+import { lookupVocabulary } from "../services/openrouter";
+import {
+  DICTIONARY,
+  getInstantAnalysis,
+  registerNewLearnedWord,
+} from "../services/instantEngine";
+import { speakText, stopSpeech } from "../services/speech";
+import { saveVocabItem, getVocabHistory } from "../services/storage";
+import {
+  sanitizeResultPayload,
+  detectInvalidInputType,
+} from "../utils/textClassifier";
+import FormattedText from "./FormattedText";
+
+const QUICK_SAMPLE_WORDS = ["worth it", "overwhelmed", "figure out", "catch up"];
+const FAB_POS_KEY = "ranglish_quick_vocab_fab_pos";
+const WIN_POS_KEY = "ranglish_quick_vocab_win_pos";
+
+function clampFabPos(x, y, width = 136, height = 48) {
+  if (typeof window === "undefined") return { x, y };
+  const maxX = Math.max(12, window.innerWidth - width - 12);
+  const maxY = Math.max(12, window.innerHeight - height - 12);
+  return {
+    x: Math.min(Math.max(12, x), maxX),
+    y: Math.min(Math.max(12, y), maxY),
+  };
+}
+
+function getDefaultWindowPos() {
+  if (typeof window === "undefined") return { x: 256, y: 20 };
+  const isDesktop = window.innerWidth >= 1024;
+  return {
+    x: isDesktop ? 256 : 12,
+    y: isDesktop ? 20 : 72,
+  };
+}
+
+function clampWindowPos(x, y, width = 340, height = 420) {
+  if (typeof window === "undefined") return { x, y };
+  const maxX = Math.max(12, window.innerWidth - width - 12);
+  const maxY = Math.max(12, window.innerHeight - height - 12);
+  return {
+    x: Math.min(Math.max(12, x), maxX),
+    y: Math.min(Math.max(12, y), maxY),
+  };
+}
+
+function parseQuickExample(ex) {
+  if (!ex) return { situasi: "", en: "", id: "" };
+
+  if (typeof ex === "object" && ex !== null) {
+    const situasi = (ex.situasi || ex.context || "").trim();
+    const enRaw = (ex.en || ex.english || ex.kalimat || "").trim();
+    const idRaw = (ex.id || ex.arti || ex.indo || "").trim();
+    return {
+      situasi,
+      en: enRaw.replace(/^["']+|["']+$/g, "").trim(),
+      id: idRaw,
+    };
+  }
+
+  let str = String(ex).trim();
+  let situasi = "";
+  let en = "";
+  let id = "";
+
+  const colonMatch = str.match(/^([A-Za-z0-9\s/(),\-—]+?):\s*(.*)$/s);
+  if (
+    colonMatch &&
+    colonMatch[1].length < 65 &&
+    !colonMatch[1].toLowerCase().includes("http")
+  ) {
+    const candidate = colonMatch[1].trim();
+    if (
+      /^(saat|di|dalam|ketika|konteks|situasi|lingkungan|obrolan|pada)\b/i.test(
+        candidate
+      ) ||
+      candidate.length <= 40
+    ) {
+      situasi = candidate;
+      str = colonMatch[2].trim();
+    }
+  }
+
+  const parenMatch = str.match(/^(.*?)\(([^)]+)\)\s*$/s);
+  if (parenMatch) {
+    en = parenMatch[1].trim();
+    id = `(${parenMatch[2].trim()})`;
+  } else {
+    const dashParts = str.split(" - ");
+    if (dashParts.length >= 2) {
+      en = dashParts[0].trim();
+      id = dashParts.slice(1).join(" - ").trim();
+    } else {
+      en = str;
+    }
+  }
+
+  return {
+    situasi,
+    en: en.replace(/^["']+|["']+$/g, "").trim(),
+    id,
+  };
+}
+
+export default function QuickVocabDrawer({
+  activeTab,
+  onHistoryUpdated,
+  onOpenFullVocab,
+}) {
+  const isShortcutTab =
+    activeTab === "latihan" || activeTab === "chat" || activeTab === "speaking";
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [inputText, setInputText] = useState("");
+  const [searchedWord, setSearchedWord] = useState("");
+  const [result, setResult] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [invalidWarning, setInvalidWarning] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [audioSpeed, setAudioSpeed] = useState("normal");
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [playingExIdx, setPlayingExIdx] = useState(null);
+  const [copiedWord, setCopiedWord] = useState(false);
+  const [recentItems, setRecentItems] = useState([]);
+  const [fabPos, setFabPos] = useState(() => {
+    try {
+      const saved = localStorage.getItem(FAB_POS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed?.x === "number" && typeof parsed?.y === "number") {
+          return clampFabPos(parsed.x, parsed.y);
+        }
+      }
+    } catch {
+      // ignore invalid saved coordinates
+    }
+    return null;
+  });
+  const [isDragging, setIsDragging] = useState(false);
+  const [winPos, setWinPos] = useState(() => {
+    try {
+      const saved = localStorage.getItem(WIN_POS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed?.x === "number" && typeof parsed?.y === "number") {
+          return clampWindowPos(parsed.x, parsed.y);
+        }
+      }
+    } catch {
+      // ignore invalid saved window coordinates
+    }
+    return null;
+  });
+  const [isWinDragging, setIsWinDragging] = useState(false);
+
+  const inputRef = useRef(null);
+  const fabRef = useRef(null);
+  const winRef = useRef(null);
+  const dragRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+    width: 136,
+    height: 48,
+    moved: false,
+  });
+  const winDragRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+    width: 340,
+    height: 420,
+  });
+  const suppressClickRef = useRef(false);
+
+  // Re-clamp floating button & window positions on viewport resize
+  useEffect(() => {
+    if (!fabPos && !winPos) return undefined;
+    const handleResize = () => {
+      if (fabPos) {
+        const w = fabRef.current?.offsetWidth || 136;
+        const h = fabRef.current?.offsetHeight || 48;
+        setFabPos((prev) => (prev ? clampFabPos(prev.x, prev.y, w, h) : null));
+      }
+      if (winPos) {
+        const ww = winRef.current?.offsetWidth || 340;
+        const wh = winRef.current?.offsetHeight || 420;
+        setWinPos((prev) => (prev ? clampWindowPos(prev.x, prev.y, ww, wh) : null));
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [Boolean(fabPos), Boolean(winPos)]);
+
+  const closeDrawer = () => {
+    stopSpeech();
+    setIsAudioPlaying(false);
+    setPlayingExIdx(null);
+    setShowSuggestions(false);
+    setIsOpen(false);
+  };
+
+  // Close drawer cleanly when entering Vocab tab
+  useEffect(() => {
+    if (activeTab === "vocab" && isOpen) {
+      closeDrawer();
+    }
+  }, [activeTab]);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K & Escape
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (!isShortcutTab) return;
+        e.preventDefault();
+        setIsOpen((prev) => {
+          if (prev) {
+            stopSpeech();
+            setIsAudioPlaying(false);
+            setPlayingExIdx(null);
+          }
+          return !prev;
+        });
+        return;
+      }
+
+      if (e.key === "Escape" && isOpen) {
+        closeDrawer();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isShortcutTab, isOpen]);
+
+  // Refresh recent history and auto-focus search input when opening
+  useEffect(() => {
+    if (!isOpen) return;
+
+    try {
+      const history = getVocabHistory();
+      setRecentItems(Array.isArray(history) ? history.slice(0, 6) : []);
+    } catch {
+      setRecentItems([]);
+    }
+
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 150);
+
+    return () => clearTimeout(timer);
+  }, [isOpen]);
+
+  // Stop speech on unmount
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+    };
+  }, []);
+
+  const handleInputChange = (val) => {
+    setInputText(val);
+    const clean = val.trim().toLowerCase();
+
+    if (clean.length >= 2) {
+      const startsWith = [];
+      const includes = [];
+      for (const [k, entry] of Object.entries(DICTIONARY)) {
+        const lower = k.toLowerCase();
+        if (lower.startsWith(clean)) {
+          startsWith.push({
+            word: k,
+            arti: entry.arti,
+            cara_baca: entry.cara_baca,
+          });
+        } else if (lower.includes(clean)) {
+          includes.push({
+            word: k,
+            arti: entry.arti,
+            cara_baca: entry.cara_baca,
+          });
+        }
+        if (startsWith.length >= 5) break;
+      }
+      const combined = [...startsWith, ...includes].slice(0, 5);
+      setSuggestions(combined);
+      setShowSuggestions(combined.length > 0);
+    } else {
+      setSuggestions([]);
+      setShowSuggestions(false);
+    }
+  };
+
+  const handleLookup = async (overrideWord = null) => {
+    const clean = (overrideWord ?? inputText).trim();
+    if (!clean) return;
+
+    if (overrideWord !== null) {
+      setInputText(clean);
+    }
+
+    const invalidCheck = detectInvalidInputType(clean);
+    if (invalidCheck.isInvalid) {
+      setShowSuggestions(false);
+      setIsLoading(false);
+      setSearchedWord(clean);
+      setInvalidWarning(invalidCheck);
+      setResult(null);
+      return;
+    }
+
+    setInvalidWarning(null);
+    setShowSuggestions(false);
+    setIsLoading(true);
+    setSearchedWord(clean);
+    stopSpeech();
+    setIsAudioPlaying(false);
+    setPlayingExIdx(null);
+
+    try {
+      const raw = await lookupVocabulary(clean);
+      const unwrap = raw?.data || raw;
+      const data = sanitizeResultPayload(unwrap);
+
+      if (data && data.displayContent && data.savedContent) {
+        saveVocabItem(data.savedContent, clean);
+        setResult(data.displayContent);
+      } else if (!data || !data.arti) {
+        const fallback = sanitizeResultPayload(getInstantAnalysis(clean));
+        const itemToSave = {
+          ...fallback,
+          teks_asli: fallback.teks_asli || clean,
+        };
+        saveVocabItem(itemToSave, clean);
+        setResult(itemToSave);
+      } else {
+        const itemToSave = { ...data, teks_asli: data.teks_asli || clean };
+        saveVocabItem(itemToSave, clean);
+        if (data.isNewlyLearned) {
+          registerNewLearnedWord(itemToSave.teks_asli, itemToSave);
+        }
+        setResult(itemToSave);
+      }
+
+      onHistoryUpdated?.();
+      try {
+        setRecentItems(getVocabHistory().slice(0, 6));
+      } catch {
+        // ignore storage refresh error
+      }
+    } catch (err) {
+      console.error("QuickVocab lookup error:", err);
+      const fallback = sanitizeResultPayload(getInstantAnalysis(clean));
+      const itemToSave = {
+        ...fallback,
+        teks_asli: fallback.teks_asli || clean,
+      };
+      saveVocabItem(itemToSave, clean);
+      setResult(itemToSave);
+      onHistoryUpdated?.();
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const activeWordText =
+    result?.correctedWord ||
+    result?.kata_terkoreksi ||
+    result?.word ||
+    result?.focusPhrase ||
+    result?.teks_asli ||
+    searchedWord ||
+    inputText.trim();
+
+  const handleMainSpeech = () => {
+    if (isAudioPlaying) {
+      stopSpeech();
+      setIsAudioPlaying(false);
+      return;
+    }
+    if (!activeWordText) return;
+
+    const rate = audioSpeed === "slow" ? 0.75 : 1.0;
+    setPlayingExIdx(null);
+    setIsAudioPlaying(true);
+
+    speakText(activeWordText, {
+      rate,
+      onStart: () => setIsAudioPlaying(true),
+      onEnd: () => setIsAudioPlaying(false),
+      onError: () => setIsAudioPlaying(false),
+    });
+  };
+
+  const handleToggleSpeed = () => {
+    const nextSpeed = audioSpeed === "normal" ? "slow" : "normal";
+    setAudioSpeed(nextSpeed);
+    if (isAudioPlaying && activeWordText) {
+      stopSpeech();
+      setIsAudioPlaying(true);
+      speakText(activeWordText, {
+        rate: nextSpeed === "slow" ? 0.75 : 1.0,
+        onStart: () => setIsAudioPlaying(true),
+        onEnd: () => setIsAudioPlaying(false),
+        onError: () => setIsAudioPlaying(false),
+      });
+    }
+  };
+
+  const handleExampleSpeech = (enText, idx) => {
+    if (!enText) return;
+    if (playingExIdx === idx) {
+      stopSpeech();
+      setPlayingExIdx(null);
+      return;
+    }
+
+    stopSpeech();
+    setIsAudioPlaying(false);
+    setPlayingExIdx(idx);
+
+    speakText(enText, {
+      rate: 0.95,
+      onStart: () => setPlayingExIdx(idx),
+      onEnd: () => setPlayingExIdx(null),
+      onError: () => setPlayingExIdx(null),
+    });
+  };
+
+  const handleCopyWord = () => {
+    if (!activeWordText) return;
+    navigator.clipboard.writeText(activeWordText);
+    setCopiedWord(true);
+    setTimeout(() => setCopiedWord(false), 1800);
+  };
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    handleLookup();
+  };
+
+  const handleFabPointerDown = (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (!fabRef.current) return;
+    const rect = fabRef.current.getBoundingClientRect();
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore pointer capture fallback
+    }
+  };
+
+  const handleFabPointerMove = (e) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    if (!dragRef.current.moved && Math.hypot(dx, dy) > 6) {
+      dragRef.current.moved = true;
+      setIsDragging(true);
+    }
+    if (dragRef.current.moved) {
+      const next = clampFabPos(
+        dragRef.current.originX + dx,
+        dragRef.current.originY + dy,
+        dragRef.current.width,
+        dragRef.current.height
+      );
+      setFabPos(next);
+    }
+  };
+
+  const handleFabPointerUp = (e) => {
+    if (!dragRef.current.active) return;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore pointer release fallback
+    }
+    if (dragRef.current.moved) {
+      suppressClickRef.current = true;
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      const finalPos = clampFabPos(
+        dragRef.current.originX + dx,
+        dragRef.current.originY + dy,
+        dragRef.current.width,
+        dragRef.current.height
+      );
+      setFabPos(finalPos);
+      try {
+        localStorage.setItem(FAB_POS_KEY, JSON.stringify(finalPos));
+      } catch {
+        // ignore storage quota errors
+      }
+      setIsDragging(false);
+    }
+    dragRef.current.active = false;
+  };
+
+  const handleFabClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    setIsOpen(true);
+  };
+
+  const handleWinPointerDown = (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest("button")) return;
+    if (!winRef.current) return;
+    const rect = winRef.current.getBoundingClientRect();
+    winDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    setIsWinDragging(true);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore pointer capture fallback
+    }
+  };
+
+  const handleWinPointerMove = (e) => {
+    if (!winDragRef.current.active) return;
+    const dx = e.clientX - winDragRef.current.startX;
+    const dy = e.clientY - winDragRef.current.startY;
+    const next = clampWindowPos(
+      winDragRef.current.originX + dx,
+      winDragRef.current.originY + dy,
+      winDragRef.current.width,
+      winDragRef.current.height
+    );
+    setWinPos(next);
+  };
+
+  const handleWinPointerUp = (e) => {
+    if (!winDragRef.current.active) return;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore pointer release fallback
+    }
+    const dx = e.clientX - winDragRef.current.startX;
+    const dy = e.clientY - winDragRef.current.startY;
+    const finalPos = clampWindowPos(
+      winDragRef.current.originX + dx,
+      winDragRef.current.originY + dy,
+      winDragRef.current.width,
+      winDragRef.current.height
+    );
+    setWinPos(finalPos);
+    try {
+      localStorage.setItem(WIN_POS_KEY, JSON.stringify(finalPos));
+    } catch {
+      // ignore storage quota errors
+    }
+    winDragRef.current.active = false;
+    setIsWinDragging(false);
+  };
+
+  if (!isShortcutTab) return null;
+
+  const fabPositionClass =
+    activeTab === "chat"
+      ? "fixed z-40 bottom-[152px] right-4 lg:bottom-24 lg:right-7"
+      : "fixed z-40 bottom-24 right-4 lg:bottom-7 lg:right-7";
+
+  const effectiveWinPos = winPos || getDefaultWindowPos();
+
+  const drawerContent =
+    isOpen && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={winRef}
+            role="region"
+            aria-label="Jendela Cari Vocab"
+            style={{
+              left: `${effectiveWinPos.x}px`,
+              top: `${effectiveWinPos.y}px`,
+            }}
+            className={`fixed z-[9995] w-[calc(100vw-24px)] max-w-[340px] sm:max-w-[356px] max-h-[68vh] theme-bg-card border theme-border rounded-3xl shadow-2xl flex flex-col overflow-hidden ${
+              isWinDragging ? "ring-2 ring-[#5842f5]/40" : "animate-pop-in"
+            }`}
+          >
+            {/* Minimalist Draggable Header */}
+            <div
+              onPointerDown={handleWinPointerDown}
+              onPointerMove={handleWinPointerMove}
+              onPointerUp={handleWinPointerUp}
+              onPointerCancel={handleWinPointerUp}
+              title="Geser untuk memindahkan jendela"
+              className="px-3.5 py-2.5 border-b theme-border-subtle flex items-center justify-between gap-2 bg-gradient-to-r from-[#5842f5]/10 via-indigo-500/8 to-sky-500/10 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <GripVertical className="w-3.5 h-3.5 theme-text-faint shrink-0" />
+                <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-[#5842f5] via-indigo-600 to-sky-500 text-white flex items-center justify-center shadow-xs shrink-0">
+                  <BookOpen className="w-3.5 h-3.5" />
+                </div>
+                <h3 className="font-extrabold text-[13px] theme-text-main truncate">
+                  Cari Vocab
+                </h3>
+                <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/25 shrink-0">
+                  Kamus
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeDrawer}
+                className="p-1.5 rounded-xl theme-bg-subtle border theme-border theme-text-muted hover:text-rose-500 hover:border-rose-500/30 transition cursor-pointer shrink-0"
+                aria-label="Tutup jendela Cari Vocab"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Compact Search Form */}
+            <div className="p-3 border-b theme-border-subtle theme-bg-card relative z-20 shrink-0">
+              <form onSubmit={handleFormSubmit} className="relative flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 theme-text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={inputText}
+                    onChange={(e) => handleInputChange(e.target.value)}
+                    onFocus={() => {
+                      if (suggestions.length > 0) setShowSuggestions(true);
+                    }}
+                    placeholder="Cari kata / frasa..."
+                    className="w-full pl-8 pr-7 py-2 rounded-xl theme-bg-subtle border theme-border focus:border-[#5842f5] focus:outline-none text-xs sm:text-[13px] font-medium theme-text-main placeholder:theme-text-faint transition-colors"
+                  />
+                  {inputText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInputText("");
+                        setSuggestions([]);
+                        setShowSuggestions(false);
+                        inputRef.current?.focus();
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full theme-text-faint hover:theme-text-main transition cursor-pointer"
+                      aria-label="Hapus kata pencarian"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={!inputText.trim() || isLoading}
+                  className="px-3 py-2 rounded-xl bg-gradient-to-tr from-[#5842f5] to-indigo-600 text-white text-xs font-extrabold shadow-sm hover:opacity-95 active:scale-95 transition disabled:opacity-45 cursor-pointer shrink-0"
+                >
+                  Cari
+                </button>
+
+                {/* Autocomplete Dropdown */}
+                {showSuggestions && suggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 rounded-2xl theme-bg-card border theme-border shadow-xl overflow-hidden z-30">
+                    {suggestions.map((item) => (
+                      <button
+                        key={item.word}
+                        type="button"
+                        onClick={() => handleLookup(item.word)}
+                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[#5842f5]/10 border-b last:border-b-0 theme-border-subtle transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-extrabold theme-text-main">
+                            {item.word}
+                          </span>
+                          {item.cara_baca && (
+                            <span className="ml-1.5 text-[10px] font-mono theme-text-faint">
+                              {item.cara_baca}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] theme-text-muted truncate max-w-[125px]">
+                          {item.arti}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </form>
+            </div>
+
+            {/* Compact Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-3">
+              {isLoading && (
+                <div className="theme-bg-subtle border theme-border rounded-2xl p-4 flex items-center justify-center gap-2.5 text-center">
+                  <div className="w-5 h-5 rounded-full border-2 border-[#5842f5] border-t-transparent animate-spin shrink-0" />
+                  <p className="text-xs font-bold theme-text-muted">
+                    Mencari arti &amp; contoh...
+                  </p>
+                </div>
+              )}
+
+              {!isLoading && invalidWarning && (
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-[11px] font-extrabold text-amber-600 uppercase tracking-wider">
+                      {invalidWarning.title || "Input Kurang Sesuai"}
+                    </p>
+                    <p className="text-xs theme-text-main font-medium leading-relaxed">
+                      {invalidWarning.message ||
+                        "Masukkan kata atau frasa bahasa Inggris yang valid."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {!isLoading && !invalidWarning && result && (
+                <div className="space-y-2.5">
+                  {/* Compact Word Header */}
+                  <div className="p-3 rounded-2xl theme-bg-subtle border theme-border space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-lg font-black theme-text-main tracking-tight break-words leading-tight">
+                            {activeWordText}
+                          </h4>
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold bg-emerald-500/15 text-emerald-600 border border-emerald-500/25">
+                            <Check className="w-2.5 h-2.5" />
+                            Tersimpan
+                          </span>
+                        </div>
+                        {result.cara_baca && (
+                          <p className="text-[11px] font-mono text-[#5842f5] font-bold mt-0.5">
+                            {result.cara_baca}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleMainSpeech}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition cursor-pointer active:scale-95 ${
+                          isAudioPlaying
+                            ? "bg-[#5842f5] text-white border-[#5842f5]"
+                            : "theme-bg-card theme-border text-[#5842f5] hover:border-[#5842f5]"
+                        }`}
+                      >
+                        {isAudioPlaying ? (
+                          <VolumeX className="w-3 h-3" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                        <span>{isAudioPlaying ? "Stop" : "Dengar"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleSpeed}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold theme-bg-card border theme-border theme-text-muted hover:text-[#5842f5] transition cursor-pointer"
+                        title="Ganti kecepatan suara (Normal / Pelan)"
+                      >
+                        <Gauge className="w-3 h-3" />
+                        <span>{audioSpeed === "slow" ? "0.75x" : "1.0x"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyWord}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold theme-bg-card border theme-border theme-text-muted hover:text-[#5842f5] transition cursor-pointer"
+                      >
+                        {copiedWord ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-500" />
+                            <span className="text-emerald-600">Disalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Salin</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Arti Bahasa Indonesia */}
+                  <div className="p-3 rounded-2xl theme-bg-card border theme-border space-y-1">
+                    <div className="text-[10px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1">
+                      <BookOpen className="w-3 h-3 text-[#5842f5]" />
+                      <span>Arti</span>
+                    </div>
+                    <p className="text-xs sm:text-[13.5px] leading-relaxed theme-text-main font-semibold whitespace-pre-line">
+                      <FormattedText text={result.fullTranslation || result.arti} />
+                    </p>
+                  </div>
+
+                  {/* Contoh Penggunaan (up to 2 compact cards) */}
+                  {Array.isArray(result.penggunaan) &&
+                    result.penggunaan.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1">
+                          <FileText className="w-3 h-3 text-amber-500" />
+                          <span>Contoh</span>
+                        </div>
+
+                        {result.penggunaan.slice(0, 2).map((ex, idx) => {
+                          const parsed = parseQuickExample(ex);
+                          if (!parsed.en) return null;
+                          const isSpeakingEx = playingExIdx === idx;
+
+                          return (
+                            <div
+                              key={idx}
+                              className="p-2.5 rounded-xl theme-bg-subtle border theme-border flex items-start gap-2"
+                            >
+                              <div className="flex-1 min-w-0 space-y-0.5">
+                                {parsed.situasi && (
+                                  <span className="inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[#5842f5]/10 text-[#5842f5]">
+                                    {parsed.situasi}
+                                  </span>
+                                )}
+                                <p className="text-xs font-bold theme-text-main leading-snug">
+                                  "{parsed.en}"
+                                </p>
+                                {parsed.id && (
+                                  <p className="text-[11px] theme-text-muted leading-snug">
+                                    {parsed.id}
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleExampleSpeech(parsed.en, idx)}
+                                className={`p-1.5 rounded-lg border transition shrink-0 cursor-pointer ${
+                                  isSpeakingEx
+                                    ? "bg-[#5842f5] text-white border-[#5842f5]"
+                                    : "theme-bg-card theme-border text-[#5842f5] hover:border-[#5842f5]"
+                                }`}
+                                aria-label={`Dengar contoh ${idx + 1}`}
+                              >
+                                {isSpeakingEx ? (
+                                  <VolumeX className="w-3 h-3" />
+                                ) : (
+                                  <Volume2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                  {/* Catatan / Nuansa */}
+                  {result.catatan && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2">
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                      <div className="text-xs theme-text-main leading-relaxed">
+                        <FormattedText text={result.catatan} />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Open in full Vocab tab */}
+                  {onOpenFullVocab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const selected = result;
+                        closeDrawer();
+                        onOpenFullVocab(selected);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl theme-bg-subtle hover:bg-[#5842f5]/10 border theme-border hover:border-[#5842f5]/40 text-[11.5px] font-extrabold text-[#5842f5] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <span>Buka lengkap di tab Vocab</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Minimalist Empty State */}
+              {!isLoading && !invalidWarning && !result && (
+                <div className="space-y-3 py-1">
+                  <p className="text-xs theme-text-muted leading-relaxed">
+                    Ketik kata atau frasa yang belum dipahami sambil tetap ngobrol di sebelah.
+                  </p>
+
+                  {recentItems.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold theme-text-muted uppercase tracking-wider flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-[#5842f5]" />
+                        <span>Riwayat Terakhir</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {recentItems.map((item, idx) => {
+                          const label = item.teks_asli || item.word || "";
+                          if (!label) return null;
+                          return (
+                            <button
+                              key={`${label}_${idx}`}
+                              type="button"
+                              onClick={() => handleLookup(label)}
+                              className="px-2.5 py-1 rounded-full text-[11px] font-bold theme-bg-subtle hover:bg-[#5842f5]/15 border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer"
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-extrabold theme-text-muted uppercase tracking-wider flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-amber-500" />
+                        <span>Coba Cari Cepat</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_SAMPLE_WORDS.map((word) => (
+                          <button
+                            key={word}
+                            type="button"
+                            onClick={() => handleLookup(word)}
+                            className="px-2.5 py-1 rounded-full text-[11px] font-bold theme-bg-subtle hover:bg-[#5842f5]/15 border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer"
+                          >
+                            {word}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
+  return (
+    <>
+      {!isOpen && (
+        <button
+          ref={fabRef}
+          type="button"
+          onPointerDown={handleFabPointerDown}
+          onPointerMove={handleFabPointerMove}
+          onPointerUp={handleFabPointerUp}
+          onPointerCancel={handleFabPointerUp}
+          onClick={handleFabClick}
+          style={
+            fabPos
+              ? { left: `${fabPos.x}px`, top: `${fabPos.y}px` }
+              : undefined
+          }
+          title="Klik untuk Cari Vocab (Ctrl+K) • Geser untuk pindah posisi"
+          aria-label="Cari Vocab Cepat"
+          className={`${fabPos ? "fixed z-40" : fabPositionClass} h-12 sm:h-11 px-3 sm:px-3.5 rounded-full bg-gradient-to-tr from-[#5842f5] via-indigo-600 to-sky-500 text-white shadow-xl shadow-indigo-500/30 flex items-center gap-1.5 touch-none select-none cursor-grab active:cursor-grabbing ${
+            isDragging
+              ? "scale-105 shadow-2xl ring-4 ring-[#5842f5]/35"
+              : "hover:scale-105 active:scale-95 transition-transform duration-200"
+          }`}
+        >
+          <GripVertical className="w-3.5 h-3.5 opacity-75 shrink-0 -ml-1" />
+          <BookOpen className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" />
+          <span className="hidden sm:inline text-xs font-extrabold tracking-tight">
+            Cari Vocab
+          </span>
+        </button>
+      )}
+      {drawerContent}
+    </>
+  );
+}

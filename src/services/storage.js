@@ -2,6 +2,8 @@ const SETTINGS_KEY = 'ranglish_settings';
 const HISTORY_KEY = 'ranglish_vocab_history';
 const VOCAB_BANK_KEY = 'ranglish_ai_vocab_bank';
 
+export const VALID_POINTER_EFFECTS = ['none', 'halo', 'sparkle', 'ribbon'];
+
 export const DEFAULT_MODELS = [
   { id: 'google/gemini-3.5-flash', name: 'Google Gemini 3.5 Flash (Tier 1 AI Utama)' },
   { id: 'openrouter/free', name: 'OpenRouter Free Auto-Router (Tier 2 Fallback)' },
@@ -54,12 +56,16 @@ export const getSettings = () => {
       }
 
       const theme = parsed.theme || 'standar';
+      const pointerEffect = VALID_POINTER_EFFECTS.includes(parsed.pointerEffect)
+        ? parsed.pointerEffect
+        : 'none';
 
       return {
         // API key kini sepenuhnya dikelola di server melalui serverless proxy /api/lookup
         apiKey: null,
         model: model || DEFAULT_MODELS[0].id,
         theme: theme,
+        pointerEffect,
       };
     }
   } catch (err) {
@@ -69,6 +75,7 @@ export const getSettings = () => {
     apiKey: null,
     model: envModel,
     theme: 'standar',
+    pointerEffect: 'none',
   };
 };
 
@@ -82,6 +89,9 @@ export const saveSettings = (settings) => {
       document.documentElement.setAttribute('data-theme', merged.theme);
       window.dispatchEvent(new CustomEvent('ranglish_theme_changed', { detail: merged.theme }));
     }
+    if (merged.pointerEffect) {
+      window.dispatchEvent(new CustomEvent('ranglish_pointer_changed', { detail: merged.pointerEffect }));
+    }
   } catch (err) {
     console.error('Error saving settings to localStorage:', err);
   }
@@ -93,6 +103,14 @@ export const getAppTheme = () => {
 
 export const setAppTheme = (theme) => {
   saveSettings({ theme });
+};
+
+export const getPointerEffect = () => {
+  return getSettings().pointerEffect || 'none';
+};
+
+export const setPointerEffect = (pointerEffect) => {
+  saveSettings({ pointerEffect });
 };
 
 // ==========================================
@@ -267,7 +285,14 @@ export const getVocabHistory = () => {
             h.catatan.includes('Bikin obrolan dua arah') ||
             h.catatan.includes('luwes banget dipake pas lagi nongkrong'));
 
+        const keyText = (h.word || h.teks_asli || '').trim();
+        const isUrlOrInvalid =
+          /^(https?:\/\/|ftp:\/\/|localhost|www\.)/i.test(keyText) ||
+          /^[a-z0-9\-]+:\d+(\/.*)?$/i.test(keyText) ||
+          !/[a-zA-Z]/.test(keyText);
+
         if (
+          isUrlOrInvalid ||
           hasBadTemplate ||
           isGenericFiller ||
           artiStr.toLowerCase().includes('thinking process') ||
