@@ -8,7 +8,10 @@ import {
   detectSentenceTone,
   regenerateAlternativeExample,
 } from "./freeTranslator.js";
-import { generateSmartSentenceAnalysis } from "../utils/sentenceTranslator.js";
+import {
+  generateSmartSentenceAnalysis,
+  generateSentencePhonetics,
+} from "../utils/sentenceTranslator.js";
 import { sanitizeResultPayload, isSongInput, classifyText } from "../utils/textClassifier.js";
 import {
   isSupabaseConfigured,
@@ -16,10 +19,70 @@ import {
   saveWordToCloud,
 } from "./supabase.js";
 
+const INDO_MARKER_WORDS = new Set([
+  "yang", "dan", "dengan", "untuk", "dalam", "sendiri", "banget", "nggak", "ngga",
+  "tidak", "tak", "bukan", "bisa", "dapat", "sudah", "udah", "belum", "karena",
+  "atau", "cara", "membuat", "merasa", "sangat", "lebih", "dari", "pada", "ke", "di",
+  "akan", "harus", "selalu", "tapi", "tetapi", "kalau", "kalo", "ketika", "saat",
+  "bagaimana", "gimana", "kenapa", "mengapa", "apa", "apakah", "siapa", "dimana",
+  "terlalu", "kurang", "ingin", "mau", "butuh", "perlu", "suka", "cinta", "sayang",
+  "sama", "bareng", "buat", "agar", "supaya", "kalimat", "kata", "artinya", "arti",
+  "sekarang", "kemarin", "besok", "hari", "waktu", "orang", "teman", "temen", "hidup",
+  "kecepatan", "kecepatannya", "sendirian", "dirinya", "sendiri", "sesuatu", "seperti",
+  "menjadi", "melakukan", "menjalani", "mengalami", "terjadi", "punya", "memiliki",
+  "masalah", "solusi", "perasaan", "pikiran", "kerja", "belajar", "tidur", "makan",
+  "rumah", "kantor", "kampus", "jalan", "hati", "jiwa", "dunia", "nyata", "lebih",
+  "paling", "saja", "aja", "cuma", "hanya", "juga", "lagi", "terus", "semua", "setiap",
+]);
+
+export function isLikelyIndonesianQuery(text = "") {
+  const clean = String(text || "").trim().toLowerCase();
+  if (!clean) return false;
+
+  // Jangan pernah anggap sebagai query Indo jika persis cocok entri kamus bahasa Inggris
+  const cleanNoPunct = clean.replace(/[^a-z0-9\s'-]/g, "").trim();
+  if (DICTIONARY && (DICTIONARY[clean] || DICTIONARY[cleanNoPunct])) {
+    return false;
+  }
+
+  const tokens = cleanNoPunct.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  let markerHits = 0;
+  let affixHits = 0;
+
+  for (const tok of tokens) {
+    if (INDO_MARKER_WORDS.has(tok)) {
+      markerHits += 1;
+      continue;
+    }
+    if (tok.length >= 6 && (tok.endsWith("nya") || tok.endsWith("kan") || /^(meng|meny|mem|men|ber|ter|per|ke)/.test(tok))) {
+      if (/^(ke[a-z]+an|pe[a-z]+an|[a-z]+nya)$/.test(tok)) {
+        affixHits += 1;
+      }
+    }
+  }
+
+  if (tokens.length === 1) {
+    return markerHits >= 1 || affixHits >= 1;
+  }
+  return markerHits >= 1 || affixHits >= 1;
+}
+
 const SYSTEM_PROMPT_VOCAB = `Kamu adalah AI tutor bahasa Inggris di aplikasi "Ranglish".
 PERSONA: Teman akrab yang baru pulang dari kuliah/tinggal di luar negeri (anak rantau). Ngajarin bahasa Inggris ke temen sendiri di Indonesia dengan gaya anak Gen Z / anak nongkrong: santai, seru, luwes, pake kata "lu", "gw" / "gue", "asli", "nih", "tuh" — BUKAN seperti guru grammar formal yang kaku.
 
 ATURAN PENTING:
+0. DETEKSI BAHASA INPUT (INDONESIA -> INGGRIS vs INGGRIS -> INDONESIA):
+   - Jika input pengguna adalah bahasa Indonesia (kata, frasa, potongan kalimat, atau kalimat lengkap), pengguna sedang MENCARI PADANAN BAHASA INGGRISNYA!
+     * Set "input_language": "id".
+     * Set "english_term" ke padanan bahasa Inggris yang paling natural, idiomatis, dan native (contoh: "kecepatannya sendiri dalam" -> "at one's own pace" atau "his/her own pace in"; "mengatur waktu" -> "time management"; "tidak apa-apa" -> "it's okay / no worries").
+     * Set "cara_baca" ke ejaan fonetik bahasa Indonesia dari "english_term" tersebut (bukan dari kata bahasa Indonesianya!).
+     * Set "arti" ke penjelasan makna & nuansa pemakaian ungkapan tersebut dalam bahasa Indonesia santai, boleh selipkan 1-2 alternatif frasa Inggris terkait jika membantu.
+     * Di array "penggunaan", field "en" WAJIB 100% kalimat bahasa Inggris native yang memakai "english_term" secara alami, dan field "id" adalah terjemahan bahasa Indonesianya. DILARANG menulis bahasa Indonesia di field "en"!
+   - Jika input pengguna sudah bahasa Inggris:
+     * Set "input_language": "en" dan "english_term": null.
+
 1. GAYA BAHASA GAUL (HANYA UNTUK FIELD BAHASA INDONESIA):
    - Wajib gunakan kata ganti orang pertama gaul "gw" atau "gue", dan orang kedua "lu" atau "elo" HANYA di dalam penjelasan dan terjemahan bahasa Indonesia: field "arti", field "id" pada contoh situasi, field "catatan", dan field "maknaFilosofis".
    - JANGAN GUNAKAN kata formal/kaku seperti "aku", "saya", "kamu", atau "anda" di dalam penjelasan bahasa Indonesia!
@@ -95,6 +158,8 @@ FORMAT OUTPUT JSON:
 =======================================================
 Kembalikan satu blok JSON valid:
 {
+  "input_language": "en",
+  "english_term": null,
   "arti": "terjemahan santai dan akurat dari kata/kalimat yang dimaksud",
   "cara_baca": "ejaan fonetik sederhana lidah Indonesia",
   "kata_terkoreksi": null,
@@ -121,9 +186,13 @@ Kembalikan satu blok JSON valid:
   "detectedMovie": null
 }`;
 
-const makeFetchCall = async (_apiKey, model, text, timeoutMs = 10000) => {
+const makeFetchCall = async (_apiKey, model, text, timeoutMs = 10000, isIndoInput = false) => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const userInstruction = isIndoInput
+    ? `Input user ini berbahasa INDONESIA. Tolong terjemahkan dan carikan padanan bahasa Inggris paling natural & native (set "input_language": "id", isi "english_term" dengan frasa Inggris utamanya, isi "cara_baca" untuk pelafalan "english_term", dan buat contoh "en" dalam 100% bahasa Inggris): "${text}"`
+    : `Tolong analisis dan terjemahkan teks/kalimat ini buat temen lu secara natural (set "input_language": "en", "english_term": null): "${text}"`;
 
   try {
     const response = await fetch(
@@ -140,7 +209,7 @@ const makeFetchCall = async (_apiKey, model, text, timeoutMs = 10000) => {
             { role: "system", content: SYSTEM_PROMPT_VOCAB },
             {
               role: "user",
-              content: `Tolong analisis dan terjemahkan teks/kalimat ini buat temen lu secara natural: "${text}"`,
+              content: userInstruction,
             },
           ],
           temperature: 0.2,
@@ -476,10 +545,27 @@ export function extractCleanResponse(rawContent, text, options = {}) {
           };
         }
 
+        const englishTerm = sanitizeText(
+          parsed.english_term || parsed.englishTranslation || ""
+        );
+        const isIndoToEn =
+          (parsed.input_language === "id" || Boolean(options?.isIndoInput)) &&
+          Boolean(englishTerm);
+        const validationTarget = isIndoToEn ? englishTerm : text;
+
         return {
+          ...(isIndoToEn
+            ? {
+                direction: "id-en",
+                sourceIndonesian: text.trim(),
+                englishTerm,
+                word: englishTerm,
+                teks_asli: englishTerm,
+              }
+            : {}),
           arti: rawArti,
-          cara_baca: sanitizeText(parsed.cara_baca) || text.toLowerCase(),
-          kata_terkoreksi: inferredTypo,
+          cara_baca: sanitizeText(parsed.cara_baca) || validationTarget.toLowerCase(),
+          kata_terkoreksi: isIndoToEn ? null : inferredTypo,
           penggunaan:
             Array.isArray(parsed.penggunaan) && parsed.penggunaan.length > 0
               ? parsed.penggunaan
@@ -493,15 +579,15 @@ export function extractCleanResponse(rawContent, text, options = {}) {
                     }
                     return sanitizeText(ex);
                   })
-                  .map((ex) => validateAndSanitizeExample(ex, text, rawArti))
+                  .map((ex) => validateAndSanitizeExample(ex, validationTarget, rawArti))
                   .filter(Boolean)
                   .slice(0, 3)
               : [
-                  `"${text}" ("${rawArti}")`,
+                  `"${validationTarget}" ("${rawArti}")`,
                 ],
           catatan:
             finalCatatan ||
-            `Tips pemakaian kata "${text}" dalam obrolan sehari-hari.`,
+            `Tips pemakaian "${validationTarget}" dalam obrolan sehari-hari.`,
           maknaFilosofis: rawMaknaFilosofis || null,
           detectedSong: safeSong || null,
           detectedMovie: safeMovie || null,
@@ -646,14 +732,15 @@ export const lookupVocabulary = async (text, options = {}) => {
   const { model } = getSettings();
   const clean = text.trim();
   const wordCount = clean.split(/\s+/).length;
+  const isIndoInput = isLikelyIndonesianQuery(clean);
 
   // Determine classification and type (MASALAH 1 & 2)
   const classification = classifyText(clean, options);
   const classifiedType = options?.classifiedType || classification.type;
-  const isSong = classifiedType === "song";
+  const isSong = !isIndoInput && classifiedType === "song";
 
-  // 1. Check if it's already in the built-in dictionary
-  const instantData = getInstantAnalysis(clean);
+  // 1. Check if it's already in the built-in dictionary (skip for Indonesian ID->EN queries)
+  const instantData = isIndoInput ? null : getInstantAnalysis(clean);
   const isEcho =
     instantData?.arti &&
     (instantData.arti.toLowerCase().trim() === clean.toLowerCase().trim() ||
@@ -710,7 +797,7 @@ export const lookupVocabulary = async (text, options = {}) => {
   }
 
   // 1.5. Check Supabase Cloud Database (Otak Kedua Kolektif)
-  if (isSupabaseConfigured() && wordCount <= 12) {
+  if (!isIndoInput && isSupabaseConfigured() && wordCount <= 12) {
     try {
       const cloudData = await searchCloudVocab(clean);
       if (cloudData && cloudData.arti) {
@@ -739,7 +826,7 @@ export const lookupVocabulary = async (text, options = {}) => {
   );
 
   try {
-    rawContent = await makeFetchCall(null, activeModel, clean, 7000);
+    rawContent = await makeFetchCall(null, activeModel, clean, 7000, isIndoInput);
     console.log(
       `[Ranglish Engine] [AI-Success] AI successfully responded for: "${clean}"`,
     );
@@ -750,13 +837,57 @@ export const lookupVocabulary = async (text, options = {}) => {
     );
   }
 
-  let cleanedData = rawContent ? extractCleanResponse(rawContent, clean, options) : null;
+  let cleanedData = rawContent
+    ? extractCleanResponse(rawContent, clean, { ...options, isIndoInput })
+    : null;
+
+  // Fallback ID -> EN via Google Translate GTX bila AI gagal saat query berbahasa Indonesia
+  if ((!cleanedData || !cleanedData.arti || cleanedData.direction !== "id-en") && isIndoInput) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=id&tl=en&dt=t&q=${encodeURIComponent(clean)}`;
+      const res = await fetch(gtxUrl, { method: "GET", signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const gtxJson = await res.json();
+        const translatedEn = Array.isArray(gtxJson?.[0])
+          ? gtxJson[0].map((item) => item[0]).filter(Boolean).join("").trim()
+          : "";
+        if (translatedEn && translatedEn.toLowerCase() !== clean.toLowerCase()) {
+          cleanedData = {
+            direction: "id-en",
+            sourceIndonesian: clean,
+            englishTerm: translatedEn,
+            word: translatedEn,
+            teks_asli: translatedEn,
+            arti: `Padanan bahasa Inggris untuk "${clean}" adalah "${translatedEn}".`,
+            cara_baca: generateSentencePhonetics(translatedEn),
+            penggunaan: [
+              {
+                situasi: "Contoh kalimat bahasa Inggris",
+                en: `You can naturally say "${translatedEn}" in daily conversation.`,
+                id: `Lu bisa pake ungkapan "${translatedEn}" buat bilang "${clean}" secara natural.`,
+              },
+            ],
+            catatan: `Hasil terjemahan Indonesia → Inggris dari "${clean}".`,
+          };
+        }
+      }
+    } catch {
+      // Lanjut ke fallback standar bila offline
+    }
+  }
 
   // Grounding check on AI output (MASALAH 3: AI results must also contain original input text!)
   if (cleanedData && Array.isArray(cleanedData.penggunaan)) {
+    const groundingTarget =
+      cleanedData.direction === "id-en" && cleanedData.englishTerm
+        ? cleanedData.englishTerm
+        : clean;
     const focusPhrase = cleanedData.focusPhrase || (isSong ? cleanedData.savedContent?.focusPhrase : null);
     cleanedData.penggunaan = cleanedData.penggunaan
-      .map((ex) => validateAndSanitizeExample(ex, clean, cleanedData.arti, focusPhrase))
+      .map((ex) => validateAndSanitizeExample(ex, groundingTarget, cleanedData.arti, focusPhrase))
       .filter(Boolean);
   }
 
@@ -828,10 +959,14 @@ export const lookupVocabulary = async (text, options = {}) => {
 
   // Asynchronously save to Supabase Cloud for cross-device collective learning!
   if (isSupabaseConfigured() && cleanedData && cleanedData.arti && wordCount <= 12) {
+    const cloudWord =
+      cleanedData.direction === "id-en" && cleanedData.englishTerm
+        ? cleanedData.englishTerm
+        : clean;
     saveWordToCloud({
-      word: clean,
+      word: cloudWord,
       arti: cleanedData.arti,
-      cara_baca: cleanedData.cara_baca || clean,
+      cara_baca: cleanedData.cara_baca || cloudWord,
       penggunaan: cleanedData.penggunaan || [],
       catatan: cleanedData.catatan || '',
       category_type: classifiedType || classification.type,

@@ -376,6 +376,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
     }
 
     const activeText =
+      result?.englishTerm ||
       result?.correctedWord ||
       result?.kata_terkoreksi ||
       result?.word ||
@@ -402,6 +403,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
     setAudioSpeed(newSpeed);
     if (isAudioPlaying) {
       const activeText =
+        result?.englishTerm ||
         result?.correctedWord ||
         result?.kata_terkoreksi ||
         result?.word ||
@@ -893,6 +895,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
         result &&
         (() => {
           const activeText =
+            result.englishTerm ||
             result.correctedWord ||
             result.kata_terkoreksi ||
             searchedWord ||
@@ -999,6 +1002,17 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
 
                   {/* Word & Pronunciation */}
                   <div className="space-y-2">
+                    {result.direction === "id-en" && (
+                      <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#5842f5] bg-[#5842f5]/10 border border-[#5842f5]/25 px-3 py-1 rounded-full">
+                        <span>🇮🇩 ID → 🇬🇧 EN</span>
+                        {result.sourceIndonesian && (
+                          <span className="font-semibold theme-text-muted">
+                            · Dari: "{result.sourceIndonesian}"
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {result.detectedSong && (result.detectedSong.title || result.detectedSong.artist) && (
                       <div className="inline-flex items-center gap-2 text-xs font-extrabold text-[#5842f5] bg-[#5842f5]/10 border border-[#5842f5]/25 px-3 py-1 rounded-full">
                         <span>🎵 Lagu:</span>

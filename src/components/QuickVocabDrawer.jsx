@@ -389,6 +389,7 @@ export default function QuickVocabDrawer({
   };
 
   const activeWordText =
+    result?.englishTerm ||
     result?.correctedWord ||
     result?.kata_terkoreksi ||
     result?.word ||
@@ -767,11 +768,21 @@ export default function QuickVocabDrawer({
                           <h4 className="text-lg font-black theme-text-main tracking-tight break-words leading-tight">
                             {activeWordText}
                           </h4>
+                          {result.direction === "id-en" && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold bg-[#5842f5]/15 text-[#5842f5] border border-[#5842f5]/25">
+                              ID → EN
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold bg-emerald-500/15 text-emerald-600 border border-emerald-500/25">
                             <Check className="w-2.5 h-2.5" />
                             Tersimpan
                           </span>
                         </div>
+                        {result.direction === "id-en" && result.sourceIndonesian && (
+                          <p className="text-[11px] theme-text-muted font-medium mt-0.5">
+                            Dari: "{result.sourceIndonesian}"
+                          </p>
+                        )}
                         {result.cara_baca && (
                           <p className="text-[11px] font-mono text-[#5842f5] font-bold mt-0.5">
                             {result.cara_baca}

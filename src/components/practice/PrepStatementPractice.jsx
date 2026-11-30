@@ -14,6 +14,12 @@ import {
   Scale,
   ArrowRight,
   Sparkles,
+  PenLine,
+  Mic,
+  Send,
+  Loader2,
+  Copy,
+  ArrowRightCircle,
 } from 'lucide-react';
 import {
   PREP_GUIDE,
@@ -24,6 +30,7 @@ import {
   getPrepCompletedCount,
   recordPrepPractice,
 } from '../../services/practiceStorage';
+import { sendChatMessage } from '../../services/chatService';
 import { speakText, stopSpeech } from '../../services/speech';
 import PrepGuideCard from './PrepGuideCard';
 import SpeakingRecorder from './SpeakingRecorder';
@@ -80,6 +87,12 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
   const savedEntry = progress?.prep?.[selectedId];
 
   const [stance, setStance] = useState(() => savedEntry?.stance || 'agree');
+  const [answerMode, setAnswerMode] = useState('write'); // 'write' | 'speak'
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [isReviewing, setIsReviewing] = useState(false);
+  const [mayaReview, setMayaReview] = useState(null);
+  const [reviewError, setReviewError] = useState('');
+  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
   const [showModelAnswer, setShowModelAnswer] = useState(false);
   const [modelSide, setModelSide] = useState('agree');
   const [playingKey, setPlayingKey] = useState(null);
@@ -108,6 +121,9 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
     setPlayingKey(null);
     const entry = progress?.prep?.[selectedId];
     setStance(entry?.stance || 'agree');
+    setTypedAnswer('');
+    setMayaReview(null);
+    setReviewError('');
     setShowModelAnswer(false);
     setModelSide(entry?.stance === 'disagree' ? 'disagree' : 'agree');
   }, [selectedId]);
@@ -177,6 +193,69 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
       speakingRating: ratingId,
     });
     if (onProgressUpdated) onProgressUpdated(updated);
+  };
+
+  const handleAppendStarter = (snippet) => {
+    const cleanSnippet = String(snippet || '').trim();
+    if (!cleanSnippet) return;
+    setTypedAnswer((prev) => {
+      const trimmed = prev.trimEnd();
+      if (!trimmed) return `${cleanSnippet} `;
+      return `${trimmed} ${cleanSnippet} `;
+    });
+  };
+
+  const handleRequestMayaReview = async (e) => {
+    e?.preventDefault();
+    const cleanText = typedAnswer.trim();
+    if (cleanText.length < 8) {
+      setReviewError('Tulis minimal 1 kalimat singkat dalam bahasa Inggris dulu ya (min. 8 karakter).');
+      return;
+    }
+
+    setReviewError('');
+    setIsReviewing(true);
+    try {
+      const stanceLabel =
+        stance === 'disagree'
+          ? 'I Disagree'
+          : stance === 'depends'
+          ? 'It Depends'
+          : 'I Agree';
+
+      const prepPrompt = `[LATIHAN PREP STATEMENT RESPONSE]
+Statement: "${activeStatement.statement}"
+Posisi dipilih: ${stanceLabel}
+Jawaban ketikan user (English): "${cleanText}"
+
+Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kealamian bahasa Inggrisnya (gaya Kak Maya 95% EN · 5% ID, hangat dan singkat, tidak yapping). Jika ada frasa kaku/error grammar, berikan native_upgrade paling natural & short_tip yang jelas.`;
+
+      const res = await sendChatMessage('maya', prepPrompt, []);
+      const replyText =
+        res?.reply ||
+        'Nice try ya! Your point comes through clearly—keep refining the example so it hits even harder.';
+
+      setMayaReview({
+        reply: replyText,
+        correction: res?.correction || null,
+      });
+
+      const updated = recordPrepPractice(activeStatement.id, { stance });
+      if (onProgressUpdated) onProgressUpdated(updated);
+    } catch (err) {
+      setReviewError(
+        err?.message || 'Kak Maya lagi sulit dihubungi sebentar. Coba kirim ulang ya!'
+      );
+    } finally {
+      setIsReviewing(false);
+    }
+  };
+
+  const handleCopyUpgrade = (text) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
+    setCopiedUpgrade(true);
+    setTimeout(() => setCopiedUpgrade(false), 1800);
   };
 
   // Dynamic 4-line PREP speaking cues tailored to the chosen stance
@@ -517,19 +596,273 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
             </div>
           </div>
 
-          {/* Step 2: Langsung Jawab Secara Lisan (45s Speaking Recorder) */}
-          <SpeakingRecorder
-            resetKey={`prep-${activeStatement.id}`}
-            title="2. Langsung Jawab Secara Lisan (45 Detik)"
-            initialRating={savedEntry?.speakingRating}
-            onSaveRating={handleSavePrepSpeaking}
-            speakingConfig={{
-              durationSeconds: 45,
-              prompt: `Jawab statement "${activeStatement.statement}" secara spontan pakai urutan P → R → E → P.`,
-              targetHint: 'Coba selipkan kosakata bantuan ini saat bicara:',
-              targetWords: activeStatement.usefulVocab.map((v) => v.word),
-            }}
-          />
+          {/* Step 2: Jawab Statement (Ketik & Koreksi Kak Maya ATAU Langsung Speaking) */}
+          <div className="theme-bg-card border theme-border rounded-3xl p-5 theme-card-shadow space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="text-[15px] font-extrabold theme-text-main">
+                  2. Latih Jawabanmu (Ketik Dulu atau Langsung Ngomong)
+                </h4>
+                <p className="text-[11.5px] theme-text-muted font-medium mt-0.5">
+                  Coba rangkai jawaban pakai PREP dan minta feedback Kak Maya, atau langsung rekam suara 45 detik.
+                </p>
+              </div>
+
+              <div className="inline-flex p-1 rounded-2xl theme-bg-subtle border theme-border self-start sm:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAnswerMode('write')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                    answerMode === 'write'
+                      ? 'bg-[#5842f5] text-white shadow-xs'
+                      : 'theme-text-muted hover:theme-text-main'
+                  }`}
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Ketik &amp; Kak Maya</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnswerMode('speak')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                    answerMode === 'speak'
+                      ? 'bg-[#5842f5] text-white shadow-xs'
+                      : 'theme-text-muted hover:theme-text-main'
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>Speaking (45d)</span>
+                </button>
+              </div>
+            </div>
+
+            {answerMode === 'write' ? (
+              <div className="space-y-3.5">
+                {/* Starter Phrase & Vocab Chips */}
+                <div className="space-y-1.5">
+                  <p className="text-[10.5px] font-extrabold uppercase tracking-wider theme-text-faint">
+                    Klik untuk sisipkan pembuka PREP &amp; kosakata bantuan:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {prepCueRows.slice(0, 3).map((cue) => (
+                      <button
+                        key={cue.key}
+                        type="button"
+                        onClick={() => handleAppendStarter(cue.phrase.replace(/\.\.\./g, ''))}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-bold theme-bg-subtle hover:bg-[#5842f5]/12 border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer"
+                      >
+                        + {cue.phrase}
+                      </button>
+                    ))}
+                    {activeStatement.usefulVocab.map((v) => (
+                      <button
+                        key={v.word}
+                        type="button"
+                        onClick={() => handleAppendStarter(v.word)}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 transition cursor-pointer"
+                      >
+                        + {v.word}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Typing Form */}
+                <form onSubmit={handleRequestMayaReview} className="space-y-2.5">
+                  <textarea
+                    rows={4}
+                    value={typedAnswer}
+                    onChange={(e) => {
+                      setTypedAnswer(e.target.value);
+                      if (reviewError) setReviewError('');
+                    }}
+                    placeholder="Tulis jawabanmu dalam bahasa Inggris pakai alur P → R → E → P..."
+                    className="w-full p-3.5 rounded-2xl theme-bg-subtle border theme-border focus:border-[#5842f5] focus:outline-none text-xs sm:text-sm theme-text-main leading-relaxed resize-y"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold theme-text-faint">
+                      {typedAnswer.trim() ? typedAnswer.trim().split(/\s+/).length : 0} kata
+                    </span>
+
+                    <button
+                      type="submit"
+                      disabled={isReviewing}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-gradient-to-r from-[#5842f5] to-indigo-600 text-white text-xs font-extrabold shadow-md shadow-indigo-500/20 hover:opacity-95 active:scale-95 transition disabled:opacity-55 cursor-pointer"
+                    >
+                      {isReviewing ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Kak Maya lagi cek...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Minta Koreksi Kak Maya</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                {reviewError && (
+                  <p className="px-3 py-2 rounded-xl practice-error-box text-xs font-bold">
+                    {reviewError}
+                  </p>
+                )}
+
+                {/* Kak Maya Review Card */}
+                {mayaReview && (
+                  <div className="p-4 rounded-2xl theme-bg-subtle border border-[#5842f5]/30 space-y-3 animate-fade-in">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#5842f5] via-violet-600 to-sky-500 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0">
+                          M
+                        </div>
+                        <div>
+                          <p className="text-xs font-extrabold theme-text-main">
+                            Kak Maya · Lagi Kuliah di Oxford
+                          </p>
+                          <p className="text-[10.5px] theme-text-muted font-medium">
+                            Feedback &amp; Native Polish
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSpeak('maya-fb', mayaReview.reply)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                          playingKey === 'maya-fb'
+                            ? 'bg-[#5842f5] text-white border-[#5842f5]'
+                            : 'theme-bg-card theme-border text-[#5842f5]'
+                        }`}
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        <span>{playingKey === 'maya-fb' ? 'Stop' : 'Dengar'}</span>
+                      </button>
+                    </div>
+
+                    <p className="text-xs sm:text-[13.5px] theme-text-main font-medium leading-relaxed">
+                      {mayaReview.reply}
+                    </p>
+
+                    {mayaReview.correction?.native_upgrade && (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                            ✨ Native Upgrade
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleSpeak(
+                                  'maya-upgrade',
+                                  mayaReview.correction.native_upgrade
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold theme-bg-card border theme-border text-[#5842f5] cursor-pointer"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              <span>{playingKey === 'maya-upgrade' ? 'Stop' : 'Dengar'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyUpgrade(mayaReview.correction.native_upgrade)
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-bold theme-bg-card border theme-border theme-text-muted cursor-pointer"
+                            >
+                              {copiedUpgrade ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                  <span className="text-emerald-600">Disalin</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Salin</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {mayaReview.correction.wrong_part && (
+                          <p className="text-[11.5px] text-rose-600 line-through font-medium">
+                            {mayaReview.correction.wrong_part}
+                          </p>
+                        )}
+                        <p className="text-xs sm:text-[13px] font-extrabold text-emerald-700 dark:text-emerald-300 leading-snug">
+                          → {mayaReview.correction.native_upgrade}
+                        </p>
+                        {(mayaReview.correction.short_tip ||
+                          mayaReview.correction.explanation_id) && (
+                          <p className="text-[11px] theme-text-muted leading-relaxed">
+                            {mayaReview.correction.short_tip ||
+                              mayaReview.correction.explanation_id}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setAnswerMode('speak')}
+                      className="w-full py-2.5 px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <span>Lanjut Latihan Speaking Pakai Jawabanku</span>
+                      <ArrowRightCircle className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(mayaReview?.correction?.native_upgrade || typedAnswer.trim()) && (
+                  <div className="p-3.5 rounded-2xl theme-bg-subtle border border-[#5842f5]/30 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#5842f5]">
+                        Contekan Jawabanku (Siap Dibaca Lisan)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleToggleSpeak(
+                            'prep-cue-speak',
+                            mayaReview?.correction?.native_upgrade || typedAnswer.trim()
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold theme-bg-card border theme-border text-[#5842f5] cursor-pointer"
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        <span>
+                          {playingKey === 'prep-cue-speak' ? 'Stop' : 'Dengar Dulu'}
+                        </span>
+                      </button>
+                    </div>
+                    <p className="text-xs sm:text-[13px] theme-text-main font-semibold leading-relaxed">
+                      {mayaReview?.correction?.native_upgrade || typedAnswer.trim()}
+                    </p>
+                  </div>
+                )}
+
+                <SpeakingRecorder
+                  resetKey={`prep-${activeStatement.id}`}
+                  title="Rekam Jawaban Lisan (45 Detik)"
+                  initialRating={savedEntry?.speakingRating}
+                  onSaveRating={handleSavePrepSpeaking}
+                  speakingConfig={{
+                    durationSeconds: 45,
+                    prompt: `Jawab statement "${activeStatement.statement}" secara spontan pakai urutan P → R → E → P.`,
+                    targetHint: 'Coba selipkan kosakata bantuan ini saat bicara:',
+                    targetWords: activeStatement.usefulVocab.map((v) => v.word),
+                  }}
+                />
+              </div>
+            )}
+          </div>
 
           {/* Collapsible Model Answer + Next Shuffle Button */}
           <div className="theme-bg-card border theme-border rounded-3xl p-4 sm:p-5 theme-card-shadow space-y-3">
