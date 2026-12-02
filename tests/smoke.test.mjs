@@ -17,6 +17,12 @@ import {
 } from '../src/services/openrouter.js';
 import { fetchBidirectionalTranslation } from '../src/services/freeTranslator.js';
 import { formatNaturalChatMessage, sanitizeTextForSpeech } from '../src/utils/chatHelpers.js';
+import { buildCleanChatHistory } from '../src/services/chatService.js';
+import {
+  saveActiveQuizSession,
+  getActiveQuizSession,
+  clearActiveQuizSession,
+} from '../src/services/practiceStorage.js';
 import { mergePracticeObjects } from '../src/services/userSync.js';
 import {
   DEFAULT_MODELS,
@@ -276,5 +282,71 @@ test('Progress Vocab jujur: Favorit & Mastery hanya naik setelah lulus Review Re
     assert.equal(getVocabProgressStats(sampleHistory).favoriteCount, 0);
   } finally {
     globalThis.localStorage = originalStorage;
+  }
+});
+
+test('Keandalan AI Chat: buildCleanChatHistory menyaring pesan gagal & vercel.json set maxDuration >= 20', () => {
+  const dirtyHistory = [
+    { sender: 'user', text: 'halo kak' },
+    { sender: 'bot', text: 'Hey! How is your day?' },
+    { sender: 'user', text: 'apa kabar' },
+    { sender: 'bot', text: 'Koneksi ke AI lagi sibuk...', isFallbackError: true },
+    { sender: 'user', text: 'apa kabar' },
+  ];
+
+  const cleanHistory = buildCleanChatHistory(dirtyHistory, 'apa kabar');
+  assert.equal(cleanHistory.length, 3);
+  assert.deepEqual(cleanHistory, [
+    { role: 'user', content: 'halo kak' },
+    { role: 'assistant', content: 'Hey! How is your day?' },
+    { role: 'user', content: 'apa kabar' },
+  ]);
+
+  const vercelRaw = fs.readFileSync(path.resolve('vercel.json'), 'utf8');
+  const vercelCfg = JSON.parse(vercelRaw);
+  assert.ok(
+    vercelCfg?.functions?.['api/*.js']?.maxDuration >= 20,
+    'vercel.json harus menetapkan maxDuration >= 20 untuk api/*.js'
+  );
+});
+
+test('Latihan: saveActiveQuizSession mempertahankan soal ke-3 & jawaban saat pindah tab lalu clear membersihkan sesi', () => {
+  const originalSessionStorage = globalThis.sessionStorage;
+  const mem = new Map();
+  globalThis.sessionStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+    clear: () => mem.clear(),
+  };
+
+  try {
+    assert.equal(getActiveQuizSession(), null);
+
+    const sampleAnswers = [
+      { questionId: 'q1', isCorrect: true, selectedKey: 'A' },
+      { questionId: 'q2', isCorrect: false, selectedKey: 'C' },
+    ];
+    saveActiveQuizSession({
+      levelId: 5,
+      stageView: 'quiz',
+      currentIndex: 2,
+      selectedKey: null,
+      answers: sampleAnswers,
+      mobileShowCard: true,
+    });
+
+    const restored = getActiveQuizSession();
+    assert.ok(restored);
+    assert.equal(restored.levelId, 5);
+    assert.equal(restored.stageView, 'quiz');
+    assert.equal(restored.currentIndex, 2);
+    assert.equal(restored.answers.length, 2);
+    assert.equal(restored.mobileShowCard, true);
+
+    clearActiveQuizSession();
+    assert.equal(getActiveQuizSession(), null);
+  } finally {
+    globalThis.sessionStorage = originalSessionStorage;
   }
 });

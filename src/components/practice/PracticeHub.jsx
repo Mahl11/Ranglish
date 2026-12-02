@@ -6,6 +6,9 @@ import {
   getNextUnlockedLevelId,
   recordLevelAttempt,
   isLevelUnlocked,
+  getActiveQuizSession,
+  saveActiveQuizSession,
+  clearActiveQuizSession,
 } from '../../services/practiceStorage';
 import { stopSpeech } from '../../services/speech';
 import { playSfx } from '../../services/soundEngine';
@@ -15,16 +18,28 @@ import LessonCard from './LessonCard';
 import QuizEngine from './QuizEngine';
 import LevelResult from './LevelResult';
 
+function getValidSavedQuizSession() {
+  const saved = getActiveQuizSession();
+  if (saved && PRACTICE_LEVELS.some((lvl) => lvl.id === saved.levelId)) {
+    return saved;
+  }
+  return null;
+}
+
 export default function PracticeHub() {
   const [progress, setProgress] = useState(() => getPracticeProgress());
-  const [selectedLevelId, setSelectedLevelId] = useState(() =>
-    getNextUnlockedLevelId(getPracticeProgress(), PRACTICE_LEVELS.length)
-  );
+  const [selectedLevelId, setSelectedLevelId] = useState(() => {
+    const saved = getValidSavedQuizSession();
+    if (saved) return saved.levelId;
+    return getNextUnlockedLevelId(getPracticeProgress(), PRACTICE_LEVELS.length);
+  });
   // 'study' = split island trail + lesson card | 'world' = full 10-island sky overview
   const [viewMode, setViewMode] = useState('study');
   // Desktop starts with active lesson open alongside ladder; mobile starts on 'ladder'
-  const [mobileShowCard, setMobileShowCard] = useState(false);
-  const [stageView, setStageView] = useState('lesson'); // 'lesson' | 'quiz' | 'result'
+  const [mobileShowCard, setMobileShowCard] = useState(() => Boolean(getValidSavedQuizSession()));
+  const [stageView, setStageView] = useState(() =>
+    getValidSavedQuizSession() ? 'quiz' : 'lesson'
+  ); // 'lesson' | 'quiz' | 'result'
   const [quizAnswers, setQuizAnswers] = useState([]);
 
   useEffect(() => {
@@ -44,6 +59,7 @@ export default function PracticeHub() {
 
   const handleSelectLevel = (levelId) => {
     stopSpeech();
+    clearActiveQuizSession();
     setSelectedLevelId(levelId);
     setStageView('lesson');
     setQuizAnswers([]);
@@ -52,6 +68,7 @@ export default function PracticeHub() {
 
   const handleBackToLadder = () => {
     stopSpeech();
+    clearActiveQuizSession();
     setStageView('lesson');
     setMobileShowCard(false);
   };
@@ -59,11 +76,20 @@ export default function PracticeHub() {
   const handleStartQuiz = () => {
     stopSpeech();
     setQuizAnswers([]);
+    saveActiveQuizSession({
+      levelId: currentLevel.id,
+      stageView: 'quiz',
+      currentIndex: 0,
+      selectedKey: null,
+      answers: [],
+      mobileShowCard: true,
+    });
     setStageView('quiz');
   };
 
   const handleCompleteQuiz = (answers) => {
     stopSpeech();
+    clearActiveQuizSession();
     const score = answers.filter((a) => a.isCorrect).length;
     const updated = recordLevelAttempt(currentLevel.id, score, currentLevel.questions.length);
     setProgress(updated);
@@ -73,6 +99,7 @@ export default function PracticeHub() {
 
   const handleTryAgain = () => {
     stopSpeech();
+    clearActiveQuizSession();
     setQuizAnswers([]);
     setStageView('lesson');
   };
@@ -184,7 +211,10 @@ export default function PracticeHub() {
             {stageView === 'quiz' && (
               <QuizEngine
                 level={currentLevel}
-                onBackToLesson={() => setStageView('lesson')}
+                onBackToLesson={() => {
+                  clearActiveQuizSession();
+                  setStageView('lesson');
+                }}
                 onCompleteQuiz={handleCompleteQuiz}
               />
             )}

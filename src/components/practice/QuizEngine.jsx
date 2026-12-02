@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,13 +10,37 @@ import {
 } from 'lucide-react';
 import { speakText, stopSpeech } from '../../services/speech';
 import { playSfx } from '../../services/soundEngine';
+import {
+  getActiveQuizSession,
+  saveActiveQuizSession,
+  clearActiveQuizSession,
+} from '../../services/practiceStorage';
 import { triggerConfetti } from '../PointerEffects';
 
+function loadSavedForLevel(levelObj) {
+  const saved = getActiveQuizSession();
+  if (!saved || saved.levelId !== levelObj?.id) return null;
+  const maxIdx = Math.max(0, (levelObj?.questions?.length || 1) - 1);
+  return {
+    currentIndex: Math.min(saved.currentIndex, maxIdx),
+    selectedKey: saved.selectedKey ?? null,
+    answers: Array.isArray(saved.answers) ? saved.answers : [],
+  };
+}
+
 export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [selectedKey, setSelectedKey] = useState(null);
-  const [answers, setAnswers] = useState([]);
+  const [currentIndex, setCurrentIndex] = useState(
+    () => loadSavedForLevel(level)?.currentIndex ?? 0
+  );
+  const [selectedKey, setSelectedKey] = useState(
+    () => loadSavedForLevel(level)?.selectedKey ?? null
+  );
+  const [answers, setAnswers] = useState(
+    () => loadSavedForLevel(level)?.answers ?? []
+  );
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const prevLevelIdRef = useRef(level?.id);
+  const completedRef = useRef(false);
 
   const questions = level.questions;
   const currentQuestion = questions[currentIndex];
@@ -30,13 +54,30 @@ export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
   );
 
   useEffect(() => {
-    setCurrentIndex(0);
-    setSelectedKey(null);
-    setAnswers([]);
-    setIsSpeaking(false);
+    if (prevLevelIdRef.current !== level?.id) {
+      prevLevelIdRef.current = level?.id;
+      completedRef.current = false;
+      const restored = loadSavedForLevel(level);
+      setCurrentIndex(restored?.currentIndex ?? 0);
+      setSelectedKey(restored?.selectedKey ?? null);
+      setAnswers(restored?.answers ?? []);
+      setIsSpeaking(false);
+    }
     stopSpeech();
     return () => stopSpeech();
   }, [level?.id]);
+
+  useEffect(() => {
+    if (completedRef.current || !level?.id) return;
+    saveActiveQuizSession({
+      levelId: level.id,
+      stageView: 'quiz',
+      currentIndex,
+      selectedKey,
+      answers,
+      mobileShowCard: true,
+    });
+  }, [level?.id, currentIndex, selectedKey, answers]);
 
   const handleSelectOption = (optionKey, event) => {
     if (isAnswered) return;
@@ -80,6 +121,8 @@ export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
       setCurrentIndex((i) => i + 1);
       setSelectedKey(null);
     } else {
+      completedRef.current = true;
+      clearActiveQuizSession();
       onCompleteQuiz(answers);
     }
   };
@@ -107,6 +150,7 @@ export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
               type="button"
               onClick={() => {
                 stopSpeech();
+                clearActiveQuizSession();
                 onBackToLesson();
               }}
               aria-label="Kembali ke materi bacaan"

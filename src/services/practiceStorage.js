@@ -1,4 +1,5 @@
 const PRACTICE_STORAGE_KEY = 'ranglish_practice_progress';
+const QUIZ_SESSION_KEY = 'ranglish_active_quiz_session_v1';
 export const TOTAL_PRACTICE_LEVELS = 50;
 
 const DEFAULT_PROGRESS = {
@@ -283,4 +284,55 @@ export const recordSpeakingRating = (levelId, rating) => {
 
   savePracticeProgress(updated);
   return updated;
+};
+
+/**
+ * Active Quiz Session persistence across tab switches (sessionStorage, SSR-safe)
+ */
+export const getActiveQuizSession = () => {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(QUIZ_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.levelId !== 'number' || parsed.stageView !== 'quiz') {
+      return null;
+    }
+    return {
+      levelId: parsed.levelId,
+      stageView: 'quiz',
+      currentIndex: Math.max(0, Number(parsed.currentIndex) || 0),
+      selectedKey: parsed.selectedKey ?? null,
+      answers: Array.isArray(parsed.answers) ? parsed.answers : [],
+      mobileShowCard: Boolean(parsed.mobileShowCard),
+    };
+  } catch {
+    return null;
+  }
+};
+
+export const saveActiveQuizSession = (session) => {
+  if (typeof sessionStorage === 'undefined' || !session) return;
+  try {
+    const normalized = {
+      levelId: Number(session.levelId),
+      stageView: 'quiz',
+      currentIndex: Math.max(0, Number(session.currentIndex) || 0),
+      selectedKey: session.selectedKey ?? null,
+      answers: Array.isArray(session.answers) ? session.answers : [],
+      mobileShowCard: Boolean(session.mobileShowCard),
+    };
+    sessionStorage.setItem(QUIZ_SESSION_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore sessionStorage write errors
+  }
+};
+
+export const clearActiveQuizSession = () => {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(QUIZ_SESSION_KEY);
+  } catch {
+    // ignore sessionStorage clear errors
+  }
 };
