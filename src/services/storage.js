@@ -1,16 +1,22 @@
 const SETTINGS_KEY = 'ranglish_settings';
 const HISTORY_KEY = 'ranglish_vocab_history';
 const VOCAB_BANK_KEY = 'ranglish_ai_vocab_bank';
+const FAVORITES_KEY = 'ranglish_vocab_favorites';
+const MASTERY_KEY = 'ranglish_vocab_mastery';
+
+export const VOCAB_META_EVENT = 'ranglish_vocab_meta_changed';
+
+export const normalizeVocabKey = (word) => String(word || '').trim().toLowerCase();
 
 export const VALID_POINTER_EFFECTS = ['none', 'halo', 'sparkle', 'ribbon'];
 
 export const DEFAULT_MODELS = [
-  { id: 'google/gemini-3.5-flash', name: 'Google Gemini 3.5 Flash (Tier 1 AI Utama)' },
-  { id: 'openrouter/free', name: 'OpenRouter Free Auto-Router (Tier 2 Fallback)' },
-  { id: 'google/gemma-2-9b-it:free', name: 'Google Gemma 2 9B (Free)' },
-  { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Meta Llama 3.3 70B (Free)' },
-  { id: 'qwen/qwen-2.5-72b-instruct:free', name: 'Qwen 2.5 72B (Free)' },
-  { id: 'mistralai/mistral-7b-instruct:free', name: 'Mistral 7B (Free)' },
+  { id: 'gemini-3.5-flash-lite', name: 'Google Gemini 3.5 Flash-Lite (Tercepat · Tier 1)' },
+  { id: 'gemini-flash-lite-latest', name: 'Google Gemini Flash-Lite Auto-Latest (Anti-Usang)' },
+  { id: 'gemini-3.1-flash-lite-preview', name: 'Google Gemini 3.1 Flash-Lite (Backup Cepat)' },
+  { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'NVIDIA Nemotron 3 Ultra 550B (Free)' },
+  { id: 'google/gemma-4-31b-it:free', name: 'Google Gemma 4 31B (Free)' },
+  { id: 'openrouter/free', name: 'OpenRouter Free Auto-Router (Cadangan)' },
 ];
 
 /**
@@ -44,13 +50,18 @@ export const getSettings = () => {
       const parsed = JSON.parse(data);
       let model = parsed.model || envModel;
       
-      // Auto-migrate any broken or outdated model names to Gemini or openrouter/free
+      // Auto-migrate broken or deprecated model names to fastest live free model
       if (
+        model.includes('gemini-2.5') ||
+        model.includes('gemini-2.0') ||
+        model.includes('gemma-2-9b') ||
+        model.includes('llama-3.3') ||
+        model.includes('qwen-2.5') ||
+        model.includes('mistral-7b') ||
         model.includes('3.2-3b') ||
         model.includes('3.1-8b') ||
-        model.includes('gemini-2.0-flash-lite') ||
-        model.includes('minimax') ||
-        model.includes('nemotron')
+        model.includes('gemini-3.6') ||
+        model.includes('minimax')
       ) {
         model = DEFAULT_MODELS[0].id;
       }
@@ -138,20 +149,30 @@ export const getLearnedVocabBank = () => {
           (item.catatan.includes('Bikin obrolan dua arah') ||
             item.catatan.includes('luwes banget dipake pas lagi nongkrong') ||
             item.catatan.includes('obrolan dua arah jadi lebih hidup') ||
-            item.catatan.includes('Kosakata ringkas yang fungsional banget'));
+            item.catatan.includes('Kosakata ringkas yang fungsional banget') ||
+            item.catatan.toLowerCase().includes('kosakata otentik bahasa inggris'));
         const hasCoffeeCatchup =
           item?.penggunaan &&
           Array.isArray(item.penggunaan) &&
-          item.penggunaan.some((ex) => /coffee catchup/i.test(ex));
+          item.penggunaan.some((ex) => /coffee catchup/i.test(typeof ex === 'string' ? ex : ex?.en || ''));
         const hasBadTemplate =
           item?.penggunaan &&
           Array.isArray(item.penggunaan) &&
-          item.penggunaan.some((ex) =>
-            /Basically,\s+just\s+focus\s+on/i.test(ex) ||
-            /Having a clear grasp of/i.test(ex) ||
-            /He brought up the word/i.test(ex) ||
-            /The conversation shifted when someone mentioned/i.test(ex) ||
-            /A simple reminder that .* really matters in the long run/i.test(ex)
+          item.penggunaan.some((ex) => {
+            const exText = typeof ex === 'string' ? ex : `${ex?.en || ''} ${ex?.id || ''}`;
+            return (
+              /Basically,\s+just\s+focus\s+on/i.test(exText) ||
+              /Having a clear grasp of/i.test(exText) ||
+              /He brought up the word/i.test(exText) ||
+              /The conversation shifted when someone mentioned/i.test(exText) ||
+              /A simple reminder that .* really matters in the long run/i.test(exText) ||
+              /Contoh pemakaian kata .* dalam kalimat nyata/i.test(exText)
+            );
+          });
+        const isEnglishDictionaryDef =
+          typeof item?.arti === 'string' &&
+          /^(?:the (?:act|state|process|quality|condition|action|fact|practice) of|a (?:person|thing|state|process|group|part) (?:who|that|which|of))\b/i.test(
+            item.arti.trim()
           );
         const isLongSentence = k.split(/\s+/).filter(Boolean).length > 3;
 
@@ -162,6 +183,7 @@ export const getLearnedVocabBank = () => {
           isOldRobotNote ||
           hasCoffeeCatchup ||
           hasBadTemplate ||
+          isEnglishDictionaryDef ||
           isLongSentence ||
           item.arti.toLowerCase().includes('thinking process') ||
           item.arti.toLowerCase().includes('analyze user input') ||
@@ -389,8 +411,9 @@ export const saveVocabItem = (item, fallbackText = '') => {
       return hText === cleanLower;
     });
 
+    const existingItem = existingIndex >= 0 ? history[existingIndex] : null;
     const newItem = {
-      id: targetItem.id || `vocab_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      id: targetItem.id || existingItem?.id || `vocab_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       teks_asli: cleanText,
       arti: sanitizedArti,
       cara_baca: targetItem.cara_baca || '',
@@ -403,9 +426,9 @@ export const saveVocabItem = (item, fallbackText = '') => {
         listenOn: targetItem.listenOn || ['Spotify', 'YouTube', 'Genius']
       } : null),
       timestamp: targetItem.timestamp || new Date().toISOString(),
-      status: 'learning',
-      reviewCount: 0,
-      nextReviewDate: new Date().toISOString()
+      status: existingItem?.status || 'learning',
+      reviewCount: typeof existingItem?.reviewCount === 'number' ? existingItem.reviewCount : 0,
+      nextReviewDate: existingItem?.nextReviewDate || new Date().toISOString()
     };
 
     if (existingIndex >= 0) {
@@ -481,4 +504,174 @@ export const clearVocabHistory = () => {
   } catch (err) {
     console.error('Error clearing history:', err);
   }
+};
+
+// ==========================================
+// ⭐ FAVORITES & HONEST MASTERY ENGINE
+// ==========================================
+function dispatchVocabMetaChanged() {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(VOCAB_META_EVENT));
+  }
+}
+
+export const getFavoriteWords = () => {
+  if (typeof localStorage === 'undefined') {
+    return [];
+  }
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    const list = [];
+    for (const item of parsed) {
+      const k = normalizeVocabKey(item);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        list.push(k);
+      }
+    }
+    return list;
+  } catch {
+    return [];
+  }
+};
+
+export const isWordFavorite = (word) => {
+  const key = normalizeVocabKey(word);
+  if (!key) return false;
+  return getFavoriteWords().includes(key);
+};
+
+export const toggleFavoriteWord = (word) => {
+  const key = normalizeVocabKey(word);
+  if (!key || typeof localStorage === 'undefined') return false;
+  const current = getFavoriteWords();
+  const exists = current.includes(key);
+  const updated = exists ? current.filter((w) => w !== key) : [key, ...current];
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(updated));
+    dispatchVocabMetaChanged();
+    return !exists;
+  } catch (err) {
+    console.error('Error toggling favorite word:', err);
+    return exists;
+  }
+};
+
+export const getVocabMasteryMap = () => {
+  if (typeof localStorage === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = localStorage.getItem(MASTERY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+export const recordVocabReviewResult = (word, remembered) => {
+  const key = normalizeVocabKey(word);
+  if (!key || typeof localStorage === 'undefined') return null;
+
+  const map = getVocabMasteryMap();
+  const prev = map[key] || { status: 'learning', reviewCount: 0 };
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  let entry;
+  if (remembered === true) {
+    const nextCount = (prev.reviewCount || 0) + 1;
+    const daysAhead = nextCount >= 2 ? 7 : 3;
+    entry = {
+      status: 'mastered',
+      reviewCount: nextCount,
+      lastReviewedAt: nowIso,
+      nextReviewAt: new Date(now.getTime() + daysAhead * 86400000).toISOString(),
+    };
+  } else {
+    entry = {
+      status: 'learning',
+      reviewCount: 0,
+      lastReviewedAt: nowIso,
+      nextReviewAt: nowIso,
+    };
+  }
+
+  const updated = { ...map, [key]: entry };
+  try {
+    localStorage.setItem(MASTERY_KEY, JSON.stringify(updated));
+    dispatchVocabMetaChanged();
+  } catch (err) {
+    console.error('Error recording vocab review:', err);
+  }
+  return entry;
+};
+
+export const getVocabProgressStats = (historyList = null) => {
+  const history = Array.isArray(historyList) ? historyList : getVocabHistory();
+  const favoritesSet = new Set(getFavoriteWords());
+  const masteryMap = getVocabMasteryMap();
+
+  const seen = new Set();
+  const uniqueItems = [];
+  for (const item of history) {
+    if (!item || !item.arti) continue;
+    const key = normalizeVocabKey(item.teks_asli || item.word);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    uniqueItems.push({ key, item });
+  }
+
+  const totalWords = uniqueItems.length;
+  let masteredCount = 0;
+  for (const { key } of uniqueItems) {
+    if (masteryMap[key]?.status === 'mastered') {
+      masteredCount += 1;
+    }
+  }
+
+  const masteryPercent = totalWords > 0 ? Math.round((masteredCount / totalWords) * 100) : 0;
+  const nowIso = new Date().toISOString();
+
+  const favLearning = [];
+  const otherLearning = [];
+  const dueMastered = [];
+  const recentRest = [];
+
+  for (const { key, item } of uniqueItems) {
+    const m = masteryMap[key];
+    const isMastered = m?.status === 'mastered';
+    const isFav = favoritesSet.has(key);
+
+    if (!isMastered) {
+      if (isFav) favLearning.push(item);
+      else otherLearning.push(item);
+    } else if (!m?.nextReviewAt || m.nextReviewAt <= nowIso) {
+      dueMastered.push(item);
+    } else {
+      recentRest.push(item);
+    }
+  }
+
+  const orderedDue = [...favLearning, ...otherLearning, ...dueMastered];
+  const dueReviewItems =
+    orderedDue.length > 0
+      ? orderedDue.slice(0, 5)
+      : recentRest.slice(0, 5);
+
+  return {
+    totalWords,
+    favoriteCount: favoritesSet.size,
+    masteredCount,
+    masteryPercent,
+    dueReviewItems,
+    favoritesSet,
+    masteryMap,
+  };
 };

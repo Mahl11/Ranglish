@@ -1,0 +1,280 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { PRACTICE_STAGES, PRACTICE_LEVELS } from '../src/data/practiceLevels.js';
+import { PREP_STATEMENTS, PREP_CATEGORIES } from '../src/data/prepStatements.js';
+import {
+  CRITIQUE_CATEGORIES,
+  CRITIQUE_CASES,
+  CPCS_GUIDE,
+} from '../src/data/critiqueCases.js';
+import {
+  isLikelyIndonesianQuery,
+  extractCleanResponse,
+  isPoisonedFallbackEntry,
+} from '../src/services/openrouter.js';
+import { fetchBidirectionalTranslation } from '../src/services/freeTranslator.js';
+import { formatNaturalChatMessage, sanitizeTextForSpeech } from '../src/utils/chatHelpers.js';
+import { mergePracticeObjects } from '../src/services/userSync.js';
+import {
+  DEFAULT_MODELS,
+  toggleFavoriteWord,
+  recordVocabReviewResult,
+  getVocabProgressStats,
+} from '../src/services/storage.js';
+import {
+  BGM_TRACKS,
+  DEFAULT_AUDIO_SETTINGS,
+  getAudioSettings,
+  getAudioRuntimeState,
+  playSfx,
+  setSpeechDucking,
+  setMicRecordingPause,
+} from '../src/services/soundEngine.js';
+
+test('Kurikulum latihan memiliki tepat 10 stage dan 50 level lengkap', () => {
+  assert.equal(PRACTICE_STAGES.length, 10);
+  assert.equal(PRACTICE_LEVELS.length, 50);
+
+  const seenIds = new Set();
+  for (const level of PRACTICE_LEVELS) {
+    assert.ok(level.id >= 1 && level.id <= 50, `Invalid level id: ${level.id}`);
+    assert.ok(!seenIds.has(level.id), `Duplicate level id: ${level.id}`);
+    seenIds.add(level.id);
+
+    assert.ok(typeof level.passage === 'string' && level.passage.length > 30, `Level ${level.id} missing passage`);
+    assert.ok(Array.isArray(level.keyWords) && level.keyWords.length === 3, `Level ${level.id} keyWords != 3`);
+    assert.ok(level.idiom?.phrase && level.idiom?.meaning, `Level ${level.id} missing idiom`);
+    assert.ok(level.linkingWord?.word, `Level ${level.id} missing linkingWord`);
+    assert.ok(Array.isArray(level.questions) && level.questions.length === 5, `Level ${level.id} questions != 5`);
+
+    for (const q of level.questions) {
+      assert.ok(['A', 'B', 'C', 'D'].includes(q.correctKey), `Invalid correctKey on ${q.id}`);
+      assert.ok(Array.isArray(q.options) && q.options.length === 4, `Options != 4 on ${q.id}`);
+    }
+  }
+});
+
+test('Bank PREP Statements memiliki 12 statement dan 5 kategori filter', () => {
+  assert.equal(PREP_CATEGORIES.length, 5);
+  assert.equal(PREP_STATEMENTS.length, 12);
+
+  for (const stmt of PREP_STATEMENTS) {
+    assert.ok(stmt.id && stmt.statement && stmt.indoContext);
+    assert.ok(Array.isArray(stmt.usefulVocab) && stmt.usefulVocab.length >= 2);
+    assert.ok(Array.isArray(stmt.ideaHints?.agree) && Array.isArray(stmt.ideaHints?.disagree));
+  }
+});
+
+test('Deteksi arah bahasa isLikelyIndonesianQuery akurat untuk ID vs EN', () => {
+  assert.equal(isLikelyIndonesianQuery('kecepatannya sendiri dalam'), true);
+  assert.equal(isLikelyIndonesianQuery('mengatur waktu'), true);
+  assert.equal(isLikelyIndonesianQuery('tidak apa-apa'), true);
+
+  assert.equal(isLikelyIndonesianQuery('at your own pace'), false);
+  assert.equal(isLikelyIndonesianQuery('time management'), false);
+  assert.equal(isLikelyIndonesianQuery('serendipity'), false);
+});
+
+test('Helper formatNaturalChatMessage & sanitizeTextForSpeech membersihkan format dengan benar', () => {
+  assert.equal(formatNaturalChatMessage('- **Point**: hello world !'), '• **Point**: hello world!');
+  assert.equal(formatNaturalChatMessage('""keep going""'), '"keep going"');
+  assert.equal(sanitizeTextForSpeech('**Hello** *Oxford* `code` 😊'), 'Hello Oxford code');
+});
+
+test('mergePracticeObjects menjaga skor tertinggi, status lulus, PREP completed, & streak terbaik', () => {
+  const localProg = {
+    levels: {
+      '1': { bestScore: 4, stars: 4, passed: true, attempts: 2, lastPlayedAt: '2026-12-01T10:00:00Z' },
+      '2': { bestScore: 3, stars: 3, passed: false, attempts: 1, lastPlayedAt: '2026-12-01T11:00:00Z' },
+    },
+    prep: {
+      'stmt-1': { stance: 'agree', completed: true, updatedAt: '2026-12-01T10:00:00Z' },
+    },
+    streak: 5,
+    lastActiveDate: '2026-12-01',
+  };
+
+  const cloudProg = {
+    levels: {
+      '1': { bestScore: 5, stars: 5, passed: true, attempts: 3, lastPlayedAt: '2026-11-30T09:00:00Z' },
+      '3': { bestScore: 5, stars: 5, passed: true, attempts: 1, lastPlayedAt: '2026-11-29T09:00:00Z' },
+    },
+    prep: {
+      'stmt-1': { stance: 'disagree', completed: false, updatedAt: '2026-11-30T08:00:00Z' },
+    },
+    streak: 2,
+    lastActiveDate: '2026-11-30',
+  };
+
+  const merged = mergePracticeObjects(localProg, cloudProg);
+  assert.equal(merged.levels['1'].bestScore, 5);
+  assert.equal(merged.levels['1'].stars, 5);
+  assert.equal(merged.levels['1'].attempts, 3);
+  assert.equal(merged.levels['3'].passed, true);
+  assert.equal(merged.prep['stmt-1'].completed, true);
+  assert.equal(merged.prep['stmt-1'].stance, 'agree');
+  assert.equal(merged.streak, 5);
+  assert.equal(merged.lastActiveDate, '2026-12-01');
+});
+
+test('soundEngine menyediakan 4 preset BGM dan aman dijalankan di Node (SSR-safe)', () => {
+  assert.equal(BGM_TRACKS.length, 4);
+  assert.deepEqual(
+    BGM_TRACKS.map((t) => t.id),
+    ['sunny-pop', 'happy-groove', 'arcade-energy', 'bossa-vibe']
+  );
+  const settings = getAudioSettings();
+  assert.equal(settings.bgmEnabled, DEFAULT_AUDIO_SETTINGS.bgmEnabled);
+  assert.equal(settings.bgmTrackId, 'sunny-pop');
+  assert.equal(settings.sfxEnabled, true);
+  assert.equal(settings.autoDuckOnSpeech, true);
+
+  assert.doesNotThrow(() => {
+    [
+      'click',
+      'stance',
+      'shuffle',
+      'correct',
+      'wrong',
+      'levelUp',
+      'micStart',
+      'micStop',
+      'send',
+      'receive',
+      'read',
+    ].forEach((sfxType) => playSfx(sfxType));
+    setSpeechDucking(true);
+    setSpeechDucking(false);
+    setMicRecordingPause(true);
+    setMicRecordingPause(false);
+    getAudioRuntimeState();
+  });
+});
+
+test('Bank Critical Review C-P-C-S memiliki 10 kasus, 6 kategori, & panduan 4 langkah lengkap', () => {
+  assert.equal(CRITIQUE_CATEGORIES.length, 6);
+  assert.equal(CRITIQUE_CASES.length, 10);
+  assert.equal(CPCS_GUIDE.steps.length, 4);
+
+  for (const item of CRITIQUE_CASES) {
+    assert.ok(item.id && item.title && item.scenario && item.indoContext);
+    assert.ok(Array.isArray(item.usefulVocab) && item.usefulVocab.length >= 3);
+    assert.ok(
+      Array.isArray(item.ideaHints?.praise) &&
+        Array.isArray(item.ideaHints?.critique) &&
+        Array.isArray(item.ideaHints?.suggest)
+    );
+    assert.ok(
+      item.modelAnswer?.context &&
+        item.modelAnswer?.praise &&
+        item.modelAnswer?.critique &&
+        item.modelAnswer?.suggest
+    );
+  }
+});
+
+test('Regresi terjemahan: extractCleanResponse regex fallback tidak ReferenceError & fetchBidirectionalTranslation terekspor', () => {
+  assert.equal(typeof fetchBidirectionalTranslation, 'function');
+
+  // Partial/truncated JSON forces extractCleanResponse into Stage 3 (Regex Key-Value Extraction)
+  const partialJson = '{"arti": "konsisten dan tangguh", "catatan": "Dipakai pas situasi menantang."';
+  const parsed = extractCleanResponse(partialJson, 'resilient');
+  assert.ok(parsed);
+  assert.equal(parsed.arti, 'konsisten dan tangguh');
+  assert.ok(parsed.catatan.includes('situasi menantang'));
+});
+
+test('Guard fallback kamus menolak hasil Inggris mentah & template robotik seperti comparison', () => {
+  const poisonedComparison = {
+    word: 'comparison',
+    arti: 'The act of comparing or the state or process of being compared',
+    penggunaan: [
+      'He made a careful comparison of the available products. (Contoh pemakaian kata "comparison" dalam kalimat nyata.)',
+    ],
+    catatan: '💡 Kata "comparison" adalah kosakata otentik bahasa Inggris. Dengarkan audio pelafalannya di sebelah kanan!',
+  };
+  assert.equal(isPoisonedFallbackEntry(poisonedComparison), true);
+
+  const cleanIndonesianEntry = {
+    word: 'comparison',
+    arti: 'Perbandingan',
+    penggunaan: [
+      {
+        situasi: 'Di kantor / kampus',
+        en: 'He made a careful comparison of the two offers.',
+        id: 'Dia membuat perbandingan yang teliti dari dua tawaran itu.',
+      },
+    ],
+    catatan: 'Termasuk kata benda (noun). Bisa lu pakai di obrolan santai maupun konteks kerja/kampus.',
+  };
+  assert.equal(isPoisonedFallbackEntry(cleanIndonesianEntry), false);
+
+  const freeDictSource = fs.readFileSync(
+    path.resolve('src/services/freeDictionary.js'),
+    'utf8'
+  );
+  assert.equal(freeDictSource.includes('kosakata otentik bahasa Inggris'), false);
+  assert.equal(freeDictSource.includes('dalam kalimat nyata.'), false);
+});
+
+test('Daftar DEFAULT_MODELS memakai model live tercepat dan bebas model usang 404', () => {
+  assert.equal(DEFAULT_MODELS[0].id, 'gemini-3.5-flash-lite');
+  const ids = new Set(DEFAULT_MODELS.map((m) => m.id));
+  const deadModels = [
+    'google/gemini-2.5-flash',
+    'google/gemma-2-9b-it:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'qwen/qwen-2.5-72b-instruct:free',
+    'mistralai/mistral-7b-instruct:free',
+  ];
+  for (const dead of deadModels) {
+    assert.equal(ids.has(dead), false, `Model usang tidak boleh ada di DEFAULT_MODELS: ${dead}`);
+  }
+});
+
+test('Progress Vocab jujur: Favorit & Mastery hanya naik setelah lulus Review Recall', () => {
+  const originalStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+    clear: () => mem.clear(),
+  };
+
+  try {
+    const sampleHistory = [
+      { id: '1', teks_asli: 'resilient', arti: 'tangguh' },
+      { id: '2', teks_asli: 'comparison', arti: 'perbandingan' },
+    ];
+
+    const initial = getVocabProgressStats(sampleHistory);
+    assert.equal(initial.totalWords, 2);
+    assert.equal(initial.masteredCount, 0);
+    assert.equal(initial.masteryPercent, 0);
+    assert.equal(initial.favoriteCount, 0);
+
+    recordVocabReviewResult('resilient', true);
+    const afterRemember = getVocabProgressStats(sampleHistory);
+    assert.equal(afterRemember.masteredCount, 1);
+    assert.equal(afterRemember.masteryPercent, 50);
+
+    recordVocabReviewResult('resilient', false);
+    const afterDoubt = getVocabProgressStats(sampleHistory);
+    assert.equal(afterDoubt.masteredCount, 0);
+    assert.equal(afterDoubt.masteryPercent, 0);
+
+    const favOn = toggleFavoriteWord('resilient');
+    assert.equal(favOn, true);
+    assert.equal(getVocabProgressStats(sampleHistory).favoriteCount, 1);
+
+    const favOff = toggleFavoriteWord('resilient');
+    assert.equal(favOff, false);
+    assert.equal(getVocabProgressStats(sampleHistory).favoriteCount, 0);
+  } finally {
+    globalThis.localStorage = originalStorage;
+  }
+});

@@ -19,6 +19,10 @@ import {
   Gauge,
   ArrowRight,
   Share2,
+  Star,
+  Flame,
+  GraduationCap,
+  Layers,
 } from "lucide-react";
 import {
   lookupVocabulary,
@@ -27,9 +31,20 @@ import {
 } from "../services/openrouter";
 import { generateWordBreakdownFallback } from "../services/freeTranslator";
 import { speakText, stopSpeech } from "../services/speech";
-import { saveVocabItem } from "../services/storage";
+import {
+  saveVocabItem,
+  getVocabHistory,
+  toggleFavoriteWord,
+  getVocabProgressStats,
+  normalizeVocabKey,
+  VOCAB_META_EVENT,
+} from "../services/storage";
+import { getEffectiveStreak } from "../services/practiceStorage";
+import { playSfx } from "../services/soundEngine";
 import WordBreakdownDrawer from "./WordBreakdownDrawer";
 import MayaCompanionDrawer from "./MayaCompanionDrawer";
+import VocabVaultPanel from "./vocab/VocabVaultPanel";
+import VocabFlashcardModal from "./vocab/VocabFlashcardModal";
 import FormattedText from "./FormattedText";
 import CategoryIcon from "./CategoryIcon";
 import {
@@ -111,16 +126,24 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                 res.catatan.includes("luwes banget dipake pas lagi nongkrong") ||
                 res.catatan.includes("obrolan dua arah jadi lebih hidup") ||
                 res.catatan.includes("Kosakata ringkas yang fungsional banget") ||
+                res.catatan.toLowerCase().includes("kosakata otentik bahasa inggris") ||
                 res.catatan.includes("I Bet on Losing Dogs") ||
                 (res.detectedSong?.title === "I Bet on Losing Dogs"))) ||
             (Array.isArray(res.penggunaan) &&
-              res.penggunaan.some(
-                (ex) =>
-                  /coffee catchup/i.test(ex) ||
-                  /Looking back at what happened/i.test(ex) ||
-                  /perspective on the (?:were|was|are|is|am|been|being)/i.test(ex) ||
-                  /soal adalah itu/i.test(ex) ||
-                  /The conversation shifted when someone mentioned/i.test(ex)
+              res.penggunaan.some((ex) => {
+                const exText = typeof ex === "string" ? ex : `${ex?.en || ""} ${ex?.id || ""}`;
+                return (
+                  /coffee catchup/i.test(exText) ||
+                  /Looking back at what happened/i.test(exText) ||
+                  /perspective on the (?:were|was|are|is|am|been|being)/i.test(exText) ||
+                  /soal adalah itu/i.test(exText) ||
+                  /The conversation shifted when someone mentioned/i.test(exText) ||
+                  /Contoh pemakaian kata .* dalam kalimat nyata/i.test(exText)
+                );
+              })) ||
+            (typeof res.arti === "string" &&
+              /^(?:the (?:act|state|process|quality|condition|action|fact|practice) of)\b/i.test(
+                res.arti.trim()
               )) ||
             (res.arti && /sulit dikalahkan/i.test(res.arti) && /hard to beat/i.test(parsed.inputText || parsed.searchedWord || "")) ||
             (res.arti && res.arti.trim() === 'adalah' && /^(were|was|are|is)$/i.test(parsed.inputText || parsed.searchedWord || "")) ||
@@ -190,7 +213,19 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
     setMayaInitialPrompt(prompt);
     setIsMayaDrawerOpen(true);
   };
+  const [vaultItems, setVaultItems] = useState(() => getVocabHistory());
+  const [vocabStats, setVocabStats] = useState(() => getVocabProgressStats());
+  const [streak, setStreak] = useState(() => getEffectiveStreak());
+  const [showVault, setShowVault] = useState(false);
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isRegeneratingExample, setIsRegeneratingExample] = useState(false);
+
+  const refreshVaultMeta = () => {
+    const items = getVocabHistory();
+    setVaultItems(items);
+    setVocabStats(getVocabProgressStats(items));
+    setStreak(getEffectiveStreak());
+  };
   const searchContainerRef = useRef(null);
   const wordBreakdownRef = useRef(null);
   const [loadingProgressMessage, setLoadingProgressMessage] = useState(
@@ -219,9 +254,20 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
 
   useEffect(() => {
     setBankStats(getVocabBankStats());
+    refreshVaultMeta();
     if (!result && inputText) {
       handleLookup(inputText);
     }
+
+    const syncVault = () => refreshVaultMeta();
+    window.addEventListener("ranglish_history_changed", syncVault);
+    window.addEventListener(VOCAB_META_EVENT, syncVault);
+    window.addEventListener("ranglish_practice_changed", syncVault);
+    return () => {
+      window.removeEventListener("ranglish_history_changed", syncVault);
+      window.removeEventListener(VOCAB_META_EVENT, syncVault);
+      window.removeEventListener("ranglish_practice_changed", syncVault);
+    };
   }, []);
 
   // Langkah 2c: Persist last search to localStorage
@@ -270,20 +316,31 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       const allKeys = Object.keys(DICTIONARY);
       const startsWith = [];
       const includes = [];
+      const byMeaning = [];
       for (const k of allKeys) {
         if (k.toLowerCase() === clean) continue;
         const entry = DICTIONARY[k];
         if (!entry || !entry.arti || entry.arti.startsWith("Makna &")) continue;
 
-        if (k.toLowerCase().startsWith(clean)) {
+        const lowerKey = k.toLowerCase();
+        const lowerArti = entry.arti.toLowerCase();
+
+        if (lowerKey.startsWith(clean)) {
           startsWith.push({
             word: k,
             arti: entry.arti,
             cara_baca: entry.cara_baca,
             classification: classifyText(k),
           });
-        } else if (k.toLowerCase().includes(clean)) {
+        } else if (lowerKey.includes(clean)) {
           includes.push({
+            word: k,
+            arti: entry.arti,
+            cara_baca: entry.cara_baca,
+            classification: classifyText(k),
+          });
+        } else if (lowerArti.includes(clean) && byMeaning.length < 4) {
+          byMeaning.push({
             word: k,
             arti: entry.arti,
             cara_baca: entry.cara_baca,
@@ -292,7 +349,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
         }
         if (startsWith.length >= 6) break;
       }
-      const combined = [...startsWith, ...includes].slice(0, 6);
+      const combined = [...startsWith, ...includes, ...byMeaning].slice(0, 6);
       setSuggestions(combined);
       setShowSuggestions(combined.length > 0);
     } else {
@@ -801,17 +858,107 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
         )}
       </div>
 
-      {/* Single Clean Random Vocab Trigger */}
-      <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
-        <button
-          type="button"
-          onClick={handleRandomExplore}
-          className="group text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500/15 to-violet-500/15 hover:from-amber-500/25 hover:to-violet-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 shadow-2xs btn-tactile"
-          title="Cari kata atau idiom acak untuk dipelajari"
-        >
-          <Shuffle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 group-hover:rotate-180 transition-transform duration-300" />
-          <span>Acak Kata</span>
-        </button>
+      {/* Compact Action Strip + Collapsible Koleksi & Progress */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2.5 flex-wrap pt-0.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handleRandomExplore}
+              className="group text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500/15 to-violet-500/15 hover:from-amber-500/25 hover:to-violet-500/25 border border-amber-500/40 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 shadow-2xs btn-tactile cursor-pointer"
+              title="Cari kata atau idiom acak untuk dipelajari"
+            >
+              <Shuffle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 group-hover:rotate-180 transition-transform duration-300" />
+              <span>Acak Kata</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSfx("click");
+                setShowVault((prev) => !prev);
+              }}
+              className={`text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full border inline-flex items-center gap-2 shadow-2xs transition cursor-pointer ${
+                showVault
+                  ? "bg-[#5842f5] text-white border-[#5842f5]"
+                  : "theme-bg-card theme-border theme-text-main hover:border-[#5842f5]/50"
+              }`}
+              title="Buka Koleksi Kata, Favorit, & Progress Jujur"
+            >
+              <Layers className={`w-3.5 h-3.5 ${showVault ? "text-white" : "text-[#5842f5]"}`} />
+              <span>Koleksi &amp; Progress</span>
+              <span
+                className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 ${
+                  showVault
+                    ? "bg-white/20 text-white"
+                    : "theme-bg-subtle theme-text-muted"
+                }`}
+              >
+                <span className="inline-flex items-center gap-0.5">
+                  <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />
+                  {vocabStats.favoriteCount}
+                </span>
+                <span>·</span>
+                <span>{vocabStats.masteryPercent}%</span>
+                <span>·</span>
+                <span className="inline-flex items-center gap-0.5">
+                  <Flame className="w-2.5 h-2.5 text-amber-500" />
+                  {streak}h
+                </span>
+              </span>
+            </button>
+          </div>
+
+          {vocabStats.totalWords > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx("click");
+                setIsReviewOpen(true);
+              }}
+              className="text-xs sm:text-[12.5px] font-extrabold px-3.5 py-1.5 rounded-full bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              title="Uji ingatan 5 kata cepat (1 menit)"
+            >
+              <GraduationCap className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Review 1 Menit</span>
+              {vocabStats.dueReviewItems.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-600 text-white">
+                  {vocabStats.dueReviewItems.length}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+
+        {showVault && (
+          <VocabVaultPanel
+            historyItems={vaultItems}
+            stats={vocabStats}
+            streak={streak}
+            onClose={() => setShowVault(false)}
+            onToggleFavorite={(word) => {
+              playSfx("click");
+              toggleFavoriteWord(word);
+              refreshVaultMeta();
+            }}
+            onStartReview={() => {
+              playSfx("click");
+              setIsReviewOpen(true);
+            }}
+            onSelectItem={(item) => {
+              const label = item?.teks_asli || item?.word || "";
+              if (!label) return;
+              setShowVault(false);
+              setInputText(label);
+              setSearchedWord(label);
+              if (item.arti && Array.isArray(item.penggunaan) && item.penggunaan.length > 0) {
+                setResult(sanitizeResultPayload(item));
+              } else {
+                handleLookup(label);
+              }
+            }}
+          />
+        )}
       </div>
 
       {/* Skeleton Loading State with Progressive Status */}
@@ -937,6 +1084,34 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                           </span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSfx("click");
+                          toggleFavoriteWord(activeText);
+                          refreshVaultMeta();
+                        }}
+                        className={`text-xs font-extrabold px-3 py-1.5 rounded-xl border transition flex items-center gap-1.5 shadow-2xs active:scale-95 cursor-pointer ${
+                          vocabStats.favoritesSet?.has(normalizeVocabKey(activeText))
+                            ? "bg-amber-500/15 border-amber-500/45 text-amber-600 dark:text-amber-300"
+                            : "theme-bg-subtle theme-border theme-text-muted hover:border-amber-500/45 hover:text-amber-600"
+                        }`}
+                        title="Simpan ke daftar kata favorit untuk direview"
+                      >
+                        <Star
+                          className={`w-3.5 h-3.5 ${
+                            vocabStats.favoritesSet?.has(normalizeVocabKey(activeText))
+                              ? "fill-amber-500 text-amber-500"
+                              : ""
+                          }`}
+                        />
+                        <span>
+                          {vocabStats.favoritesSet?.has(normalizeVocabKey(activeText))
+                            ? "Favorit"
+                            : "Simpan ⭐"}
+                        </span>
+                      </button>
 
                       {/* Tanya Kak Maya Button */}
                       <button
@@ -1277,6 +1452,21 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                         </p>
                       </div>
                     )}
+
+                    <div className="pt-3 border-t border-amber-500/20">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenMayaDrawer(
+                            `Kak Maya, kasih aku 1 pertanyaan santai biar aku bisa langsung latihan pakai kata/frasa "${activeText}" dalam kalimat bahasa Inggris dong!`
+                          )
+                        }
+                        className="w-full py-2 px-3 rounded-xl bg-[#5842f5]/12 hover:bg-[#5842f5]/20 border border-[#5842f5]/30 text-xs font-extrabold text-[#5842f5] dark:text-[#c7d2fe] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Praktikkan kata ini bareng Kak Maya →</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1309,6 +1499,15 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
         vocabItem={result}
         initialPrompt={mayaInitialPrompt}
         onNavigateTab={onNavigateTab}
+      />
+
+      {/* 1-Minute Honest Recall Flashcard Modal */}
+      <VocabFlashcardModal
+        isOpen={isReviewOpen}
+        onClose={() => setIsReviewOpen(false)}
+        items={vocabStats.dueReviewItems}
+        favoritesSet={vocabStats.favoritesSet}
+        onReviewComplete={refreshVaultMeta}
       />
     </div>
   );
