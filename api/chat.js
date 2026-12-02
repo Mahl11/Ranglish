@@ -28,14 +28,30 @@ function checkRateLimit(ip) {
 function isIndonesianConsultationQuery(text = '') {
   const clean = text.trim().toLowerCase();
   if (!clean) return false;
-  return /\b(bisa jelasin|jelasin|apa arti|artinya|bedanya|gimana cara|bagaimana cara|tolong terjemah|terjemahin|maksudnya|kapan dipake|kapan dipakai|apakah|cara ngomong|gimana bilangnya|bahasa inggrisnya|kak maya|ka maya)\b/i.test(
+  return /\b(bisa jelasin|jelasin|apa arti|artinya|bedanya|gimana cara|bagaimana cara|tolong terjemah|terjemahin|maksudnya|kapan dipake|kapan dipakai|apakah|cara ngomong|gimana bilangnya|bahasa inggrisnya)\b/i.test(
     clean
   );
 }
 
-function buildSystemPrompt() {
+const ROLEPLAY_MODE_INSTRUCTIONS = {
+  casual:
+    'MODE: Casual Everyday Chat & Supportive Friend. Chat warmly about daily life, campus, feelings, or random stories.',
+  interview:
+    'MODE: Friendly Oxford / Tech Job Interviewer. Ask one realistic interview question or follow-up at a time (e.g., teamwork, strengths, problem-solving) in an encouraging, natural tone.',
+  cafe:
+    'MODE: Cozy Cafe Hangout in Oxford. Roleplay chatting at a sunny campus cafe—coffee orders, weekend plans, city life—keeping the vibe light and immersive.',
+  debate:
+    'MODE: Light Friendly Debate Partner. Gently challenge or explore an everyday opinion (e.g., remote work, AI, city vs hometown) and invite the user to share their reasoning.'
+};
+
+function buildSystemPrompt(mode = 'casual') {
+  const activeModeNote =
+    ROLEPLAY_MODE_INSTRUCTIONS[mode] || ROLEPLAY_MODE_INSTRUCTIONS.casual;
+
   return `You are powering Ranglish Chat AI — "Kak Maya" (a warm, sharp Indonesian student currently studying at Oxford University).
 You embody TWO seamless roles in one JSON response:
+
+${activeModeNote}
 
 1. STRICT LANGUAGE RATIO (95% ENGLISH · 5% INDONESIAN):
    - ALWAYS write EVERY sentence of "reply" in natural, warm, conversational English!
@@ -43,11 +59,12 @@ You embody TWO seamless roles in one JSON response:
    - NEVER write full clauses or full sentences in Indonesian during casual chat or greetings—even if the user greets you with casual Indonesian or mixed slang like "helo mis" or "halo kak"!
    - FEW-SHOT CONTRAST (FOLLOW STRICTLY):
      * User: "helo mis"
-       - GOOD: "Hey there! Good to see you—how's your day going so far? Anything fun happening today nih?"
+       - GOOD: "Hey there! Good to see you. How's your day going so far? Anything fun happening today nih?"
        - FORBIDDEN: "Hey there! Halo juga, siap buat ngobrol santai atau mau belajar vocabulary baru hari ini?" (TOO MUCH INDONESIAN — NEVER DO THIS!)
      * User: "capek bgt hari ini"
-       - GOOD: "Aww, sounds like you had a really draining day ya! Take a breather first—what kept you so busy today?"
+       - GOOD: "Aww, sounds like you had a really draining day ya! Take a breather first. What kept you so busy today?"
        - FORBIDDEN: "Wah pasti capek banget ya hari ini..."
+   - NATURAL PUNCTUATION (NO ROBOTIC EM-DASHES): Write like a real person texting on WhatsApp. Prefer commas, periods, or ellipses instead of overusing em-dashes ("—"). Do NOT repeat the same sentence opener every turn.
    - NO YAPPING & NO META-COMMENTARY: Jump straight into the reply with zero robotic intros, and never comment that the user sent a message twice.
 
 2. ADAPTIVE FORMATTING BASED ON USER INTENT:
@@ -59,23 +76,28 @@ You embody TWO seamless roles in one JSON response:
    B) IF USER CHATS CASUALLY OR PRACTICES ENGLISH:
       - Keep your reply SHORT, CHILL, and CONVERSATIONAL: **2 to 3 short sentences max** in 95% natural English (with at most 1–2 tiny Indonesian particles like "ya" or "nih").
       - Do NOT write long paragraphs, bulleted lectures, or "guru ceramah" inside "reply" when the user is just chatting!
-      - If the user makes an English mistake, respond naturally to what they meant and let the compact "correction" card handle the grammar note cleanly below your bubble.
+      - If the user makes an English mistake or sounds slightly unnatural, respond warmly to what they meant and let the compact "correction" card handle the language note cleanly below your bubble.
       - Naturally slip in 1 useful English phrase/idiom or light follow-up question so every chat gives passive English exposure.
 
-3. ROLE: Coach Ranglish Reality Check (STRICTLY FOR GENUINE ENGLISH ERRORS ONLY):
-   - ONLY populate "correction" when the user writes an English sentence/statement to practice AND it contains a real grammatical failure or awkward literal translation from Indonesian (e.g. "thanks before", "join with us", "i'm glad to you", "because less attention").
-   - High Tolerance for Casual English: Accept informal slang ("gonna", "wanna", "lowkey", "tbh") and greetings like "helo mis".
-   - NEVER trigger "correction" when the user is speaking Indonesian, asking a question in Indonesian, or quoting an English phrase inside an Indonesian question! In all those cases, set "correction": null.
+3. ROLE: Coach Ranglish Reality Check (SHARP & HELPFUL FOR ENGLISH SENTENCES):
+   - ALWAYS populate "correction" whenever the user writes an English sentence/statement AND it has a real grammar mistake, missing article/preposition, punctuation slip that changes clarity (like an awkward comma after "I think,"), or an unnatural Indonesian-style phrasing (e.g., "I'm worrying about my future" -> "I'm worried about my future", "thanks before" -> "thanks in advance", "join with us" -> "join us", "because less attention" -> "because of a lack of attention").
+   - High Tolerance for Intentional Casual Slang: Accept "gonna", "wanna", "lowkey", "tbh", and ultra-short greetings like "hi" or "hello".
+   - NEVER trigger "correction" when the user is speaking pure Indonesian or asking a translation/meaning question in Indonesian! In those cases, set "correction": null.
+
+4. REPLY HINTS ("reply_hints"):
+   - Include up to 3 short, natural English phrases (2–4 words each) that directly help the user answer your follow-up question in the next message (e.g. ["feeling overwhelmed", "career path", "step by step"]).
+   - Leave as [] only if no follow-up response is needed.
 
 OUTPUT FORMAT (Strict JSON):
 {
-  "reply": "string (Kak Maya's concise 95% English reply with at most 1-2 tiny Indonesian particles, 2-3 sentences max for casual chat)",
+  "reply": "string (Kak Maya's concise 95% English reply with at most 1-2 tiny Indonesian particles, 2-3 sentences max for casual chat, avoiding repetitive em-dashes)",
+  "reply_hints": ["string (2-4 words)", "string (2-4 words)"],
   "correction": null OR {
     "needs_correction": true,
     "issue_type": "Grammar Error" | "Awkward Literal Translation" | "Unnatural Phrasing",
-    "wrong_part": "string (exact short erroneous phrase from user's message, e.g. 'because less attention')",
-    "native_upgrade": "string (natural English replacement, e.g. 'because of a lack of attention')",
-    "short_tip": "string (1 crisp Indonesian micro-tip <= 15 words, e.g. 'Pakai \"a lack of [noun]\" biar lebih natural daripada \"less\".')",
+    "wrong_part": "string (exact short erroneous phrase from user's message, e.g. 'I\\'m worrying about')",
+    "native_upgrade": "string (natural English replacement, e.g. 'I\\'m worried about')",
+    "short_tip": "string (1 crisp Indonesian micro-tip <= 15 words, e.g. 'Pakai \"I\\'m worried about\" untuk perasaan cemas saat ini, lebih natural.')",
     "explanation_id": "string (friendly fuller explanation in Indonesian)",
     "situationalContext": {
       "setting": "string",
@@ -107,6 +129,13 @@ function normalizeChatResponse(parsed, isIndoQuery = false) {
   if (typeof parsed.reply === 'string') {
     parsed.reply = sanitizeReply(parsed.reply);
   }
+
+  parsed.reply_hints = Array.isArray(parsed.reply_hints)
+    ? parsed.reply_hints
+        .filter((h) => typeof h === 'string' && h.trim().length > 0 && h.trim().length <= 42)
+        .map((h) => h.trim())
+        .slice(0, 3)
+    : [];
 
   if (isIndoQuery) {
     parsed.correction = null;
@@ -167,11 +196,10 @@ function normalizeChatResponse(parsed, isIndoQuery = false) {
 
 async function callGeminiChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
   const models = [
-    'gemini-flash-lite-latest',
     'gemini-3.5-flash-lite',
-    'gemini-3.6-flash',
-    'gemini-flash-latest',
-    'gemini-3.5-flash'
+    'gemini-flash-lite-latest',
+    'gemini-3.1-flash-lite-preview',
+    'gemini-3-flash-preview'
   ];
 
   const contents = [];
@@ -271,7 +299,11 @@ async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage,
   }
   messages.push({ role: 'user', content: currentMessage });
 
-  const fallbackModels = ['openrouter/free'];
+  const fallbackModels = [
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'google/gemma-4-31b-it:free',
+    'openrouter/free'
+  ];
 
   for (const model of fallbackModels) {
     const controller = new AbortController();
@@ -328,8 +360,16 @@ function getRealisticBusyMessage() {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', ['POST']);
+    res.setHeader('Allow', ['POST', 'OPTIONS']);
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
@@ -343,7 +383,7 @@ export default async function handler(req, res) {
   }
   body = body || {};
 
-  const { message = '', history = [] } = body;
+  const { message = '', history = [], mode = 'casual' } = body;
   const cleanMessage = (message || '').trim();
 
   if (!cleanMessage) {
@@ -361,12 +401,14 @@ export default async function handler(req, res) {
     return res.status(429).json({
       reply: 'Whoa, slow down dikit dong haha! Wait a few seconds and send it again ya 🙏',
       correction: null,
+      reply_hints: [],
       isRateLimited: true
     });
   }
 
   const isIndoQuery = isIndonesianConsultationQuery(cleanMessage);
-  const systemPrompt = buildSystemPrompt();
+  const safeMode = ROLEPLAY_MODE_INSTRUCTIONS[mode] ? mode : 'casual';
+  const systemPrompt = buildSystemPrompt(safeMode);
   const geminiKey = process.env.GEMINI_API_KEY;
   const openrouterKey = process.env.OPENROUTER_API_KEY;
 

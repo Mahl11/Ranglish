@@ -11,15 +11,22 @@ import { speakText, stopSpeech } from '../services/speech';
 import { saveLearnedVocabToBank } from '../services/storage';
 import { saveWordToCloud } from '../services/supabase';
 import { lookupWordBreakdown } from '../services/openrouter';
-import { generateWordBreakdownFallback } from '../services/freeTranslator';
+import { generateWordBreakdownFallback, fetchLiveTranslation } from '../services/freeTranslator';
+import { playSfx, setMicRecordingPause } from '../services/soundEngine';
 import WordBreakdownDrawer from './WordBreakdownDrawer';
 import ChatMessageContent from './ChatMessageContent';
+import MayaMascotAvatar from './MayaMascotAvatar';
+import {
+  sanitizeTextForSpeech,
+  formatNaturalChatMessage,
+  playChatSound,
+} from '../utils/chatHelpers';
 import {
   Send,
   Volume2,
   VolumeX,
   Trash2,
-  Flame,
+  User,
   MapPin,
   Users,
   Lightbulb,
@@ -35,123 +42,66 @@ import {
   ArrowDown,
   BookOpen,
   Star,
-  Pin
+  Pin,
+  Mic,
+  MicOff,
+  Languages
 } from 'lucide-react';
 
-const SOUND_STORAGE_KEY = 'ranglish_chat_sound_enabled';
+const AUTO_TTS_STORAGE_KEY = 'ranglish_chat_autotts_enabled';
 const MAYA_SESSION_KEY = 'maya';
 
-function sanitizeTextForSpeech(text) {
-  if (!text) return '';
-  return text
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/\*(.*?)\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
-    .replace(/`(.*?)`/g, '$1')
-    .replace(/^#+\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/^\s*\d+\.\s+/gm, '')
-    .replace(/[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
-    .trim();
-}
+const QUICK_FALLBACK_HINTS = [
+  'Can you help me with grammar?',
+  "What's a good study tip?",
+  'Tell me a fun fact!',
+];
 
-export function formatNaturalChatMessage(text) {
-  if (typeof text !== 'string') return text;
-  return text
-    .replace(/^Wah,?\s*dua kali nge-?chat(?:-?nya)?[^.!]*[.!]\s*/i, '')
-    .replace(/^dua kali nge-?chat(?:-?nya)?[^.!]*[.!]\s*/i, '')
-    .replace(/\\([()[\]{}.,!?"':;*~`\-_])/g, '$1')
-    .replace(/\\/g, '')
-    .replace(/""([^"]+?)""/g, '"$1"')
-    .replace(/''([^']+?)''/g, '"$1"')
-    .replace(/^(\s*)[\*\-]\s+/gm, '$1• ')
-    .replace(/\s+([,.;!?])/g, '$1')
-    .trim();
-}
+const ROLEPLAY_MODES = [
+  { id: 'casual', label: 'Santai', hint: 'Ngobrol santai atau curhat — bebas campur Indo & English' },
+  { id: 'interview', label: 'Interview', hint: 'Latihan wawancara kerja bersama Kak Maya (HR friendly)' },
+  { id: 'cafe', label: 'Kafe Oxford', hint: 'Roleplay ngobrol & pesan kopi di kafe sekitar kampus Oxford' },
+  { id: 'debate', label: 'Debat Ringan', hint: 'Adu opini santai tentang topik keseharian dalam English' },
+];
 
-function playChatSound(type = 'send', enabled = true) {
-  if (!enabled) return;
-  try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+function formatDateBadge(dateKey) {
+  if (!dateKey) return null;
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = yesterday.toISOString().slice(0, 10);
 
-    if (type === 'send') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(540, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(840, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.04, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.08);
-    } else if (type === 'read') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(950, ctx.currentTime);
-      gain.gain.setValueAtTime(0.02, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.04);
-    } else if (type === 'receive') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.05, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.22);
-    }
-  } catch {
-    // Ignore audio context errors gracefully
-  }
+  if (dateKey === todayKey) return 'Hari Ini';
+  if (dateKey === yesterdayKey) return 'Kemarin';
+
+  const parsed = new Date(`${dateKey}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return dateKey;
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 function MessageStatusTicks({ status = 'read' }) {
   if (status === 'sent') {
     return (
-      <span className="inline-flex items-center text-white/60 ml-1 shrink-0" title="Terkirim">
+      <span className="inline-flex items-center theme-text-faint ml-0.5 shrink-0" title="Terkirim">
         <Check className="w-3.5 h-3.5" />
       </span>
     );
   }
   if (status === 'delivered') {
     return (
-      <span className="inline-flex items-center text-white/60 ml-1 shrink-0" title="Tersampaikan">
+      <span className="inline-flex items-center theme-text-faint ml-0.5 shrink-0" title="Tersampaikan">
         <CheckCheck className="w-3.5 h-3.5" />
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center text-[#53bdeb] ml-1 shrink-0" title="Dibaca">
+    <span className="inline-flex items-center text-[#5842f5] ml-0.5 shrink-0" title="Dibaca">
       <CheckCheck className="w-3.5 h-3.5 stroke-[2.5]" />
     </span>
-  );
-}
-
-function MayaAvatar({ size = 'md', showStatus = false, isTyping = false, className = '' }) {
-  const sizeMap = {
-    sm: 'w-8 h-8 text-xs sm:text-[13px]',
-    md: 'w-10 h-10 sm:w-11 sm:h-11 text-base sm:text-lg',
-    lg: 'w-16 h-16 text-2xl'
-  };
-
-  return (
-    <div
-      className={`rounded-full flex items-center justify-center font-black select-none shrink-0 shadow-xs relative ring-2 ring-white/20 ${sizeMap[size] || sizeMap.md} ${maya.avatarBg} ${className}`}
-    >
-      <span className="leading-none drop-shadow-xs tracking-tight">{maya.initial}</span>
-      {showStatus && (
-        <span
-          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
-            isTyping ? 'bg-emerald-500 animate-ping' : 'bg-emerald-500'
-          }`}
-          title="Online"
-        />
-      )}
-    </div>
   );
 }
 
@@ -161,15 +111,19 @@ export default function ChatPractice() {
   const [isLoading, setIsLoading] = useState(false);
   const [isCharacterTyping, setIsCharacterTyping] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState(null);
-  const [isSoundEnabled, setIsSoundEnabled] = useState(() => {
-    if (typeof window === 'undefined') return true;
+  const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useState(() => {
+    if (typeof window === 'undefined') return false;
     try {
-      const saved = localStorage.getItem(SOUND_STORAGE_KEY);
-      return saved !== null ? saved === 'true' : true;
+      return localStorage.getItem(AUTO_TTS_STORAGE_KEY) === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
+  const [chatMode, setChatMode] = useState('casual');
+  const [translationsById, setTranslationsById] = useState({});
+  const [upgradingMsgId, setUpgradingMsgId] = useState(null);
+  const [isMicListening, setIsMicListening] = useState(false);
+  const [micError, setMicError] = useState('');
   const [showConfirmReset, setShowConfirmReset] = useState(false);
   const [activeCorrection, setActiveCorrection] = useState(null);
   const [showCorrectionModal, setShowCorrectionModal] = useState(false);
@@ -196,6 +150,18 @@ export default function ChatPractice() {
   const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const micBaseTextRef = useRef('');
+  const pendingTimeoutsRef = useRef([]);
+  const autoTtsRef = useRef(isAutoTtsEnabled);
+
+  useEffect(() => {
+    autoTtsRef.current = isAutoTtsEnabled;
+  }, [isAutoTtsEnabled]);
+
+  const micSupported =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   // Bridge from MayaCompanionDrawer
   useEffect(() => {
@@ -219,7 +185,7 @@ export default function ChatPractice() {
     return () => window.removeEventListener('ranglish_switch_tab', handleSwitchEvent);
   }, []);
 
-  // Load Kak Maya chat session on mount
+  // Cleanup timeouts, TTS, and Mic recognition on unmount
   useEffect(() => {
     const savedMessages = getChatSession(MAYA_SESSION_KEY);
     setMessages(savedMessages);
@@ -235,8 +201,20 @@ export default function ChatPractice() {
       setActiveCorrection(null);
     }
 
-    setTimeout(() => scrollToBottom(false), 50);
-    return () => stopSpeech();
+    const scrollTimer = setTimeout(() => scrollToBottom(false), 50);
+    return () => {
+      clearTimeout(scrollTimer);
+      pendingTimeoutsRef.current.forEach((id) => clearTimeout(id));
+      pendingTimeoutsRef.current = [];
+      stopSpeech();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+        recognitionRef.current = null;
+      }
+      setMicRecordingPause(false);
+    };
   }, []);
 
   // Escape closes modals
@@ -251,14 +229,199 @@ export default function ChatPractice() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [showCorrectionModal, showConfirmReset]);
 
-  const toggleSound = () => {
-    setIsSoundEnabled((prev) => {
+  const toggleAutoTts = () => {
+    playSfx('click');
+    setIsAutoTtsEnabled((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(SOUND_STORAGE_KEY, String(next));
+        localStorage.setItem(AUTO_TTS_STORAGE_KEY, String(next));
       } catch {}
+      if (!next) {
+        stopSpeech();
+        setPlayingMessageId(null);
+      }
       return next;
     });
+  };
+
+  const stopMicCapture = (playStopTone = true) => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+    }
+    setIsMicListening(false);
+    setMicRecordingPause(false);
+    if (playStopTone) {
+      playSfx('micStop');
+    }
+  };
+
+  const handleToggleMic = () => {
+    setMicError('');
+    if (isMicListening) {
+      stopMicCapture(true);
+      return;
+    }
+    if (!micSupported) {
+      setMicError('Browser ini belum mendukung dikte suara. Gunakan Chrome/Edge terbaru ya.');
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      micBaseTextRef.current = inputText.trim();
+      let stoppedManually = false;
+
+      recognition.onstart = () => {
+        setIsMicListening(true);
+        setMicRecordingPause(true);
+        playSfx('micStart');
+      };
+
+      recognition.onresult = (event) => {
+        let spoken = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          spoken += `${event.results[i][0]?.transcript || ''} `;
+        }
+        const combined = [micBaseTextRef.current, spoken.trim()].filter(Boolean).join(' ');
+        setInputText(combined);
+        if (inputRef.current) {
+          inputRef.current.style.height = 'auto';
+          inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 120)}px`;
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event?.error === 'not-allowed') {
+          setMicError('Izin mikrofon ditolak browser. Aktifkan izin mic untuk mendikte.');
+        } else if (event?.error && event.error !== 'aborted' && event.error !== 'no-speech') {
+          setMicError('Dikte suara terhenti sementara. Coba klik mic lagi.');
+        }
+        stoppedManually = true;
+        setIsMicListening(false);
+        setMicRecordingPause(false);
+      };
+
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setIsMicListening(false);
+        setMicRecordingPause(false);
+        if (!stoppedManually) {
+          playSfx('micStop');
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      setMicError('Gagal menyalakan mikrofon. Pastikan izin mic aktif.');
+      setIsMicListening(false);
+      setMicRecordingPause(false);
+    }
+  };
+
+  const handleToggleTranslation = async (msg) => {
+    if (!msg?.id || !msg?.text) return;
+    const existing = translationsById[msg.id];
+    if (existing?.text) {
+      setTranslationsById((prev) => ({
+        ...prev,
+        [msg.id]: { ...prev[msg.id], visible: !prev[msg.id].visible },
+      }));
+      return;
+    }
+
+    setTranslationsById((prev) => ({
+      ...prev,
+      [msg.id]: { text: '', visible: true, loading: true },
+    }));
+
+    try {
+      const cleanEnglish = sanitizeTextForSpeech(formatNaturalChatMessage(msg.text));
+      const translated = await fetchLiveTranslation(cleanEnglish);
+      setTranslationsById((prev) => ({
+        ...prev,
+        [msg.id]: {
+          text: translated || 'Terjemahan belum tersedia saat ini.',
+          visible: true,
+          loading: false,
+        },
+      }));
+    } catch {
+      setTranslationsById((prev) => ({
+        ...prev,
+        [msg.id]: {
+          text: 'Gagal memuat terjemahan. Coba lagi sebentar ya.',
+          visible: true,
+          loading: false,
+        },
+      }));
+    }
+  };
+
+  const handleManualUpgrade = async (msg) => {
+    if (!msg?.text || upgradingMsgId) return;
+    setUpgradingMsgId(msg.id);
+    playSfx('click');
+    try {
+      const probePrompt = `Please check grammar and natural English phrasing for this sentence and give a native upgrade if needed: "${msg.text}"`;
+      const responseData = await sendChatMessage('maya', probePrompt, [], { mode: 'casual' });
+      const corr = responseData?.correction;
+      if (corr) {
+        setActiveCorrection({
+          ...corr,
+          userText: msg.text,
+        });
+      } else {
+        setActiveCorrection({
+          verdict: 'Aman & Luwes',
+          issue_type: 'None',
+          betterWay: msg.text,
+          native_upgrade: msg.text,
+          explanation_id:
+            responseData?.reply ||
+            'Kalimatmu sudah cukup natural dan mudah dipahami dalam percakapan santai.',
+          roast:
+            responseData?.reply ||
+            'Kalimatmu sudah cukup natural dan mudah dipahami dalam percakapan santai.',
+          userText: msg.text,
+        });
+      }
+      setShowCorrectionModal(true);
+    } catch {
+      setActiveCorrection({
+        verdict: 'Aman & Luwes',
+        issue_type: 'None',
+        betterWay: msg.text,
+        explanation_id: 'Koneksi sedang sibuk untuk memeriksa kalimat ini. Coba beberapa saat lagi ya.',
+        userText: msg.text,
+      });
+      setShowCorrectionModal(true);
+    } finally {
+      setUpgradingMsgId(null);
+    }
+  };
+
+  const handleInsertReplyHint = (hint) => {
+    if (!hint) return;
+    playSfx('click');
+    setInputText((prev) => {
+      const trimmed = prev.trim();
+      return trimmed ? `${trimmed} ${hint} ` : `${hint} `;
+    });
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.style.height = 'auto';
+        inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 120)}px`;
+      }
+    }, 20);
   };
 
   const togglePinMessage = (msgId) => {
@@ -390,18 +553,25 @@ export default function ChatPractice() {
     const textToSend = (customText || inputText).trim();
     if (!textToSend || isLoading) return;
 
+    if (isMicListening) {
+      stopMicCapture(false);
+    }
+    setMicError('');
     setInputText('');
 
+    const nowDate = new Date();
+    const dateKey = nowDate.toISOString().slice(0, 10);
     const userMessageId = `user_${Date.now()}`;
     const userMsg = {
       id: userMessageId,
       sender: 'user',
       text: textToSend,
       status: 'sent',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      dateKey,
+      timestamp: nowDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    playChatSound('send', isSoundEnabled);
+    playChatSound('send', true);
 
     const updatedMessages = [...messages, userMsg];
     setMessages(updatedMessages);
@@ -409,46 +579,52 @@ export default function ChatPractice() {
     setIsLoading(true);
     setIsCharacterTyping(false);
 
-    setTimeout(() => {
+    const t1 = setTimeout(() => {
       setMessages((prev) =>
         prev.map((m) => (m.id === userMessageId ? { ...m, status: 'delivered' } : m))
       );
-    }, 300);
+    }, 200);
 
-    setTimeout(() => {
+    const t2 = setTimeout(() => {
       setMessages((prev) =>
         prev.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m))
       );
-      playChatSound('read', isSoundEnabled);
-    }, 750);
+      playChatSound('read', true);
+    }, 450);
 
-    setTimeout(() => {
+    const t3 = setTimeout(() => {
       setIsCharacterTyping(true);
-    }, 1000);
+    }, 500);
 
-    const naturalTypingDelayPromise = new Promise((resolve) => setTimeout(resolve, 2000));
+    pendingTimeoutsRef.current.push(t1, t2, t3);
+
+    const naturalTypingDelayPromise = new Promise((resolve) => setTimeout(resolve, 700));
 
     try {
       const [responseData] = await Promise.all([
-        sendChatMessage('maya', textToSend, messages),
+        sendChatMessage('maya', textToSend, messages, { mode: chatMode }),
         naturalTypingDelayPromise
       ]);
 
       const rawReply = responseData.reply || getRealisticBusyMessage();
       const cleanReply = formatNaturalChatMessage(rawReply);
       const correctionPayload = responseData.correction || null;
+      const replyHints = Array.isArray(responseData.reply_hints) ? responseData.reply_hints : [];
 
+      const botNow = new Date();
       const botMessageId = `bot_${Date.now()}`;
       const botMsg = {
         id: botMessageId,
         sender: 'bot',
         text: cleanReply,
         correction: correctionPayload,
+        replyHints,
         isFallbackError: !!responseData.isFallbackError,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        dateKey: botNow.toISOString().slice(0, 10),
+        timestamp: botNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
 
-      playChatSound('receive', isSoundEnabled);
+      playChatSound('receive', true);
 
       if (correctionPayload) {
         setActiveCorrection({
@@ -465,16 +641,23 @@ export default function ChatPractice() {
         saveChatSession(MAYA_SESSION_KEY, finalMessages);
         return finalMessages;
       });
+
+      if (autoTtsRef.current && !responseData.isFallbackError) {
+        handleAudioPlay(botMessageId, cleanReply);
+      }
     } catch (err) {
       console.error('Chat error:', err);
       const busyText = getRealisticBusyMessage();
+      const errNow = new Date();
       const errorMsg = {
         id: `err_${Date.now()}`,
         sender: 'bot',
         text: busyText,
         correction: null,
+        replyHints: [],
         isFallbackError: true,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        dateKey: errNow.toISOString().slice(0, 10),
+        timestamp: errNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages((prev) => {
         const finalMessages = [...prev, errorMsg];
@@ -519,6 +702,7 @@ export default function ChatPractice() {
     clearChatSession(MAYA_SESSION_KEY);
     setMessages([]);
     setActiveCorrection(null);
+    setTranslationsById({});
     setShowConfirmReset(false);
     stopSpeech();
     setPlayingMessageId(null);
@@ -561,61 +745,109 @@ export default function ChatPractice() {
 
   return (
     <div className="max-w-4xl mx-auto w-full h-[calc(100vh-148px)] lg:h-[calc(100vh-56px)] flex flex-col theme-bg-card border theme-border rounded-[28px] theme-card-shadow overflow-hidden relative transition-all">
-      {/* 1. HEADER: KAK MAYA UNIFIED 80% EN · 20% ID */}
-      <div className="p-3.5 sm:p-4 px-4 sm:px-5 border-b theme-border flex flex-wrap items-center justify-between gap-3 theme-bg-card shrink-0 shadow-2xs">
-        <div className="flex items-center gap-3 min-w-0">
-          <MayaAvatar size="md" showStatus={true} isTyping={isCharacterTyping} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="font-extrabold text-[15px] sm:text-base theme-text-main leading-tight truncate">
-                {maya.displayName}
-              </h2>
-              {isCharacterTyping ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 border border-emerald-500/30 animate-pulse">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                  mengetik...
+      {/* 1. OXFORD STUDY ROOM BANNER HEADER + QUICK ROLEPLAY PILLS */}
+      <div className="maya-study-banner border-b theme-border shrink-0 relative overflow-hidden">
+        <div className="p-3.5 sm:px-5 pb-3 flex flex-wrap items-center justify-between gap-3 relative z-10">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <MayaMascotAvatar
+              mood={isCharacterTyping ? 'thinking' : 'smile'}
+              size="xl"
+              showStatus={true}
+              isTyping={isCharacterTyping}
+              className="w-14 h-14 sm:w-[70px] sm:h-[70px]"
+            />
+            <div className="min-w-0 space-y-1.5">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-extrabold text-[16px] sm:text-lg theme-text-main leading-tight truncate">
+                    {maya.displayName}
+                  </h2>
+                  {isCharacterTyping ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 animate-pulse">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                      mengetik...
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      Online
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11.5px] sm:text-[12px] theme-text-muted font-medium truncate">
+                  {maya.tag} ✨
+                </p>
+              </div>
+
+              {/* Quick Roleplay Mode Pills integrated inside Banner */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider theme-text-faint shrink-0 mr-0.5">
+                  Mode:
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Online
-                </span>
-              )}
+                {ROLEPLAY_MODES.map((m) => {
+                  const active = chatMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        if (chatMode !== m.id) {
+                          playSfx('click');
+                          setChatMode(m.id);
+                        }
+                      }}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#5842f5] text-white border-[#5842f5] shadow-2xs'
+                          : 'theme-bg-card/85 theme-border theme-text-muted hover:theme-text-main hover:border-[#5842f5]/45'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <p className="text-[11.5px] sm:text-[12px] theme-text-muted font-medium truncate pt-0.5">
-              {maya.tag}
-            </p>
           </div>
-        </div>
 
-        {/* Right Controls: 95/5 Badge + Sound + Reset */}
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#5842f5]/10 text-[#5842f5] border border-[#5842f5]/25">
-            <Sparkles className="w-3 h-3" />
-            <span>95% EN · 5% ID</span>
-          </span>
+          {/* Right Frosted Controls: 95/5 Pill + Auto-TTS + Reset */}
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-extrabold theme-bg-card/85 backdrop-blur-xs text-[#5842f5] border border-[#5842f5]/25 shadow-2xs">
+              <Sparkles className="w-3 h-3" />
+              <span>95% EN · 5% ID</span>
+            </span>
 
-          <button
-            type="button"
-            onClick={toggleSound}
-            title={isSoundEnabled ? 'Suara efek WA aktif (klik untuk bisukan)' : 'Suara efek WA dibisukan'}
-            className={`p-2 rounded-xl border transition-colors cursor-pointer ${
-              isSoundEnabled
-                ? 'theme-bg-subtle border theme-border theme-text-muted hover:text-[#5842f5]'
-                : 'bg-rose-500/10 text-rose-500 border-rose-500/30'
-            }`}
-          >
-            {isSoundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          </button>
+            <button
+              type="button"
+              onClick={toggleAutoTts}
+              title={
+                isAutoTtsEnabled
+                  ? 'Auto-Baca TTS aktif: balasan Kak Maya otomatis dibacakan'
+                  : 'Auto-Baca TTS mati (klik untuk bacakan balasan otomatis)'
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-extrabold backdrop-blur-xs transition-colors cursor-pointer shadow-2xs ${
+                isAutoTtsEnabled
+                  ? 'bg-[#5842f5] text-white border-[#5842f5]'
+                  : 'theme-bg-card/85 theme-border theme-text-main hover:border-[#5842f5]/45 hover:text-[#5842f5]'
+              }`}
+            >
+              {isAutoTtsEnabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              <span>Auto-TTS</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowConfirmReset(true)}
-            title="Reset riwayat chat Kak Maya"
-            className="p-2 rounded-xl theme-bg-subtle border theme-border theme-text-muted hover:text-rose-500 hover:border-rose-500/30 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowConfirmReset(true)}
+              title="Reset riwayat chat Kak Maya"
+              className="p-2 rounded-full theme-bg-card/85 backdrop-blur-xs border theme-border theme-text-muted hover:text-rose-500 hover:border-rose-500/35 transition-colors cursor-pointer shadow-2xs"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -677,42 +909,65 @@ export default function ChatPractice() {
       >
         {messages.length > 0 && (
           <div className="flex justify-center my-1 select-none">
-            <span className="px-3 py-1 rounded-full text-[10.5px] font-bold theme-bg-subtle border theme-border theme-text-muted shadow-2xs">
-              Kak Maya · 95% English
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-extrabold theme-bg-card border theme-border theme-text-main shadow-2xs">
+              <Sparkles className="w-3 h-3 text-amber-500" />
+              <span>Kak Maya · 95% English</span>
+              <Sparkles className="w-3 h-3 text-amber-500" />
             </span>
           </div>
         )}
 
-        {/* Empty State / Welcome */}
+        {/* Empty State / Welcome with Full-Body Kak Maya Mascot */}
         {messages.length === 0 && (
-          <div className="text-center py-8 sm:py-10 px-4 max-w-lg mx-auto space-y-4 animate-fade-in">
-            <MayaAvatar size="lg" className="mx-auto shadow-md animate-float-gentle" />
-            <div className="space-y-1.5">
-              <h3 className="font-extrabold text-base sm:text-lg theme-text-main">
-                Ngobrol &amp; Belajar bareng Kak Maya
-              </h3>
-              <p className="text-xs sm:text-[13px] theme-text-muted leading-relaxed">
-                Kak Maya bakal balas pakai 95% bahasa Inggris natural biar kamu makin terbiasa baca
-                &amp; mikir dalam English — tapi kamu tetap bebas tanya pakai bahasa Indonesia kapan saja!
-              </p>
-            </div>
+          <div className="py-5 sm:py-8 px-4 max-w-xl mx-auto animate-fade-in">
+            <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
+              <div className="relative shrink-0">
+                <img
+                  src="/mascot/maya-full.webp"
+                  alt="Maskot Kak Maya — Oxford Mentor"
+                  className="hidden sm:block h-44 w-auto object-contain drop-shadow-[0_12px_20px_rgba(88,66,245,0.22)] animate-float-gentle select-none"
+                />
+                <MayaMascotAvatar
+                  mood="happy"
+                  size="xl"
+                  showStatus={true}
+                  className="sm:hidden mx-auto animate-float-gentle"
+                />
+              </div>
 
-            <div className="pt-2 space-y-2">
-              <span className="text-[11px] uppercase tracking-wider font-extrabold theme-text-faint block">
-                💡 Coba Mulai dengan Ini:
-              </span>
-              <div className="flex flex-col gap-2">
-                {maya.starterSuggestions.map((suggestion, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    style={{ '--stagger': idx }}
-                    onClick={() => handleSendMessage(suggestion)}
-                    className="stagger-item card-interactive p-2.5 px-4 rounded-xl text-left text-xs font-semibold theme-bg-subtle border theme-border theme-text-main hover:border-[#5842f5] hover:text-[#5842f5] shadow-2xs cursor-pointer"
-                  >
-                    "{suggestion}"
-                  </button>
-                ))}
+              <div className="space-y-3 flex-1">
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#5842f5]/12 text-[#5842f5]">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Oxford Study Partner</span>
+                  </span>
+                  <h3 className="font-extrabold text-base sm:text-lg theme-text-main">
+                    Ngobrol &amp; Belajar bareng Kak Maya
+                  </h3>
+                  <p className="text-xs sm:text-[13px] theme-text-muted leading-relaxed">
+                    Kak Maya bakal balas pakai 95% bahasa Inggris natural biar kamu makin terbiasa baca
+                    &amp; mikir dalam English — tapi kamu tetap bebas tanya pakai bahasa Indonesia kapan saja!
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <span className="text-[10.5px] uppercase tracking-wider font-extrabold theme-text-faint block">
+                    💡 Coba Mulai dengan Ini:
+                  </span>
+                  <div className="flex flex-col gap-1.5">
+                    {maya.starterSuggestions.map((suggestion, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        style={{ '--stagger': idx }}
+                        onClick={() => handleSendMessage(suggestion)}
+                        className="stagger-item card-interactive py-2 px-3.5 rounded-xl text-left text-xs font-semibold theme-bg-subtle border theme-border theme-text-main hover:border-[#5842f5] hover:text-[#5842f5] shadow-2xs cursor-pointer"
+                      >
+                        “{suggestion}”
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -722,198 +977,284 @@ export default function ChatPractice() {
         {messages.map((msg, idx) => {
           const isUser = msg.sender === 'user';
           const isPinned = pinnedMessageId === msg.id;
+          const prevDateKey = idx > 0 ? messages[idx - 1]?.dateKey : null;
+          const showDateSeparator = Boolean(msg.dateKey && msg.dateKey !== prevDateKey);
+          const dateLabel = showDateSeparator ? formatDateBadge(msg.dateKey) : null;
+          const msgTranslation = translationsById[msg.id];
+          const cleanBotText = !isUser ? formatNaturalChatMessage(msg.text) : '';
 
           if (isUser) {
             return (
-              <div
-                key={msg.id}
-                id={`msg-${msg.id}`}
-                className="flex flex-col items-end max-w-[85%] sm:max-w-[75%] ml-auto space-y-1 animate-msg-in-right group"
-              >
+              <React.Fragment key={msg.id}>
+                {dateLabel && (
+                  <div className="flex justify-center my-1.5 select-none">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold theme-bg-subtle border theme-border theme-text-faint">
+                      {dateLabel}
+                    </span>
+                  </div>
+                )}
                 <div
-                  className={`bg-[#0084ff] text-white rounded-2xl rounded-tr-xs p-3.5 sm:p-4 text-[13.5px] leading-relaxed shadow-sm font-medium relative transition-all ${
-                    isPinned ? 'ring-2 ring-amber-400 ring-offset-2' : ''
-                  }`}
+                  id={`msg-${msg.id}`}
+                  className="flex items-start justify-end gap-2 max-w-[88%] sm:max-w-[78%] ml-auto animate-msg-in-right group"
                 >
-                  {isPinned && (
-                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-200 text-[10px] font-black uppercase tracking-wider mb-1">
-                      <Pin className="w-2.5 h-2.5 fill-amber-300" />
-                      <span>Disematkan</span>
+                  <div className="flex flex-col items-end space-y-1 min-w-0">
+                    <div
+                      className={`w-fit max-w-full bg-gradient-to-br from-[#5842f5] to-[#6366f1] text-white rounded-2xl rounded-tr-xs px-4 py-2.5 text-[13.5px] leading-relaxed shadow-sm shadow-[#5842f5]/15 font-medium relative transition-all ${
+                        isPinned ? 'ring-2 ring-amber-400 ring-offset-2' : ''
+                      }`}
+                    >
+                      {isPinned && (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-200 text-[10px] font-black uppercase tracking-wider mb-1">
+                          <Pin className="w-2.5 h-2.5 fill-amber-300" />
+                          <span>Disematkan</span>
+                        </div>
+                      )}
+                      <ChatMessageContent text={formatNaturalChatMessage(msg.text)} isUser={true} />
                     </div>
-                  )}
-                  <ChatMessageContent text={formatNaturalChatMessage(msg.text)} isUser={true} />
-                </div>
-                <div className="flex items-center gap-2 text-[10.5px] theme-text-faint pr-1 justify-end font-medium">
-                  <button
-                    type="button"
-                    onClick={() => togglePinMessage(msg.id)}
-                    title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
-                    className={`p-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
-                      isPinned
-                        ? 'text-amber-500 font-bold bg-amber-500/10'
-                        : 'opacity-0 group-hover:opacity-100 hover:text-amber-500'
-                    }`}
+
+                    {/* Subtle always-accessible user micro-actions */}
+                    <div className="flex items-center gap-2 text-[10.5px] theme-text-faint pr-0.5 justify-end font-medium flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleManualUpgrade(msg)}
+                        disabled={upgradingMsgId === msg.id}
+                        title="Cek grammar & upgrade ke versi natural"
+                        className="px-1.5 py-0.5 rounded-full transition-colors cursor-pointer inline-flex items-center gap-1 text-[10px] font-semibold theme-text-faint hover:text-[#5842f5] hover:bg-[#5842f5]/8 disabled:opacity-50"
+                      >
+                        <Sparkles className={`w-3 h-3 ${upgradingMsgId === msg.id ? 'animate-spin' : ''}`} />
+                        <span>{upgradingMsgId === msg.id ? 'Mengecek...' : 'Upgrade'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => togglePinMessage(msg.id)}
+                        title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
+                        className={`px-1.5 py-0.5 rounded-full transition-colors cursor-pointer inline-flex items-center gap-1 text-[10px] font-semibold ${
+                          isPinned
+                            ? 'text-amber-600 font-bold bg-amber-500/12'
+                            : 'theme-text-faint hover:text-amber-600 hover:bg-amber-500/8'
+                        }`}
+                      >
+                        <Pin className={`w-3 h-3 ${isPinned ? 'fill-amber-500' : ''}`} />
+                        <span>{isPinned ? 'Disematkan' : 'Sematkan'}</span>
+                      </button>
+
+                      <span>{msg.timestamp}</span>
+                      <MessageStatusTicks status={msg.status || 'read'} />
+                    </div>
+                  </div>
+
+                  {/* User Avatar Icon */}
+                  <div
+                    className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#5842f5] to-violet-500 text-white flex items-center justify-center shrink-0 shadow-xs ring-2 ring-white/80 dark:ring-[#7c6cf0]/40 mt-0.5"
+                    aria-hidden="true"
                   >
-                    <Pin className={`w-3 h-3 ${isPinned ? 'fill-amber-500' : ''}`} />
-                    <span className="text-[10px]">{isPinned ? 'Disematkan' : 'Sematkan'}</span>
-                  </button>
-                  <span>{msg.timestamp}</span>
-                  <MessageStatusTicks status={msg.status || 'read'} />
+                    <User className="w-4 h-4" />
+                  </div>
                 </div>
-              </div>
+              </React.Fragment>
             );
           }
 
           return (
-            <div
-              key={msg.id}
-              id={`msg-${msg.id}`}
-              className="flex items-start gap-2.5 max-w-[88%] sm:max-w-[80%] animate-msg-in-left"
-            >
-              <MayaAvatar size="sm" className="mt-1 shrink-0" />
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-[11px] font-bold theme-text-faint pl-0.5">
-                  <span className="theme-text-main font-semibold">{maya.displayName}</span>
-                  <span>{msg.timestamp}</span>
-                  {isPinned && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 text-[9.5px] font-black uppercase tracking-wider">
-                      <Pin className="w-2.5 h-2.5 fill-amber-500" />
-                      Disematkan
-                    </span>
-                  )}
+            <React.Fragment key={msg.id}>
+              {dateLabel && (
+                <div className="flex justify-center my-1.5 select-none">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold theme-bg-subtle border theme-border theme-text-faint">
+                    {dateLabel}
+                  </span>
                 </div>
+              )}
+              <div
+                id={`msg-${msg.id}`}
+                className="flex items-start gap-2.5 max-w-[90%] sm:max-w-[80%] animate-msg-in-left"
+              >
+                <MayaMascotAvatar
+                  mood={msg.correction ? 'surprised' : 'smile'}
+                  size="sm"
+                  className="mt-1"
+                />
+                <div className="space-y-1 min-w-0 flex flex-col items-start">
+                  <div className="flex items-center gap-2 text-[11px] font-bold theme-text-faint pl-0.5">
+                    <span className="theme-text-main font-semibold">{maya.displayName}</span>
+                    <span>{msg.timestamp}</span>
+                    {isPinned && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 text-[9.5px] font-black uppercase tracking-wider">
+                        <Pin className="w-2.5 h-2.5 fill-amber-500" />
+                        Disematkan
+                      </span>
+                    )}
+                  </div>
 
-                <div
-                  className={`theme-bg-subtle border theme-border theme-text-main rounded-2xl rounded-tl-xs p-3.5 sm:p-4 text-[13.5px] leading-relaxed shadow-2xs relative group transition-all ${
-                    isPinned ? 'ring-2 ring-amber-500/40 border-amber-500/40' : ''
-                  }`}
-                >
-                  <ChatMessageContent text={formatNaturalChatMessage(msg.text)} isUser={false} />
+                  {/* Bubble memeluk isi kalimat (w-fit max-w-full) tanpa action bar penuh di dalam */}
+                  <div
+                    className={`w-fit max-w-full theme-bg-subtle border theme-border theme-text-main rounded-2xl rounded-tl-xs px-4 py-3 text-[13.5px] leading-relaxed shadow-2xs relative transition-all ${
+                      isPinned ? 'ring-2 ring-amber-500/40 border-amber-500/40' : ''
+                    }`}
+                  >
+                    <ChatMessageContent text={cleanBotText} isUser={false} />
+                  </div>
 
-                  <div className="flex items-center justify-end gap-1.5 pt-2 text-[10.5px] theme-text-faint border-t theme-border-subtle mt-2">
+                  {/* Inline 1-Click Translation */}
+                  {msgTranslation?.visible && (
+                    <div className="w-fit max-w-full rounded-xl bg-[#5842f5]/8 border border-[#5842f5]/20 px-3 py-2 text-[12px] theme-text-main leading-relaxed animate-fade-in">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#5842f5] block mb-0.5">
+                        Terjemahan ID
+                      </span>
+                      {msgTranslation.loading ? (
+                        <span className="theme-text-muted italic">Menerjemahkan...</span>
+                      ) : (
+                        <span>{msgTranslation.text}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Pill-style Micro-Action Row di bawah bubble ala Referensi 1 */}
+                  <div className="flex items-center gap-1.5 pt-0.5 text-[10.5px] theme-text-faint flex-wrap">
                     <button
                       type="button"
-                      onClick={() => togglePinMessage(msg.id)}
-                      title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
-                      className={`p-1 rounded-md transition-colors cursor-pointer flex items-center gap-1 text-[10px] font-semibold ${
-                        isPinned
-                          ? 'text-amber-600 bg-amber-500/15 font-bold'
-                          : 'theme-text-faint hover:theme-text-main hover:bg-black/5'
-                      }`}
+                      onClick={() => handleAudioPlay(msg.id, msg.text)}
+                      title="Dengarkan pelafalan"
+                      className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/45 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-[#5842f5]"
                     >
-                      <Pin className={`w-3.5 h-3.5 ${isPinned ? 'fill-amber-500 text-amber-500' : ''}`} />
-                      <span>{isPinned ? 'Disematkan' : 'Sematkan'}</span>
+                      {playingMessageId === msg.id ? (
+                        <VolumeX className="w-3 h-3 text-rose-500 animate-pulse" />
+                      ) : (
+                        <Volume2 className="w-3 h-3" />
+                      )}
+                      <span>{playingMessageId === msg.id ? 'Stop' : 'Dengar'}</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleTriggerBreakdown(formatNaturalChatMessage(msg.text))}
-                      title="Bedah arti kata per kata"
-                      className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer flex items-center gap-1 text-[10px] font-semibold text-amber-600"
+                      onClick={() => handleToggleTranslation(msg)}
+                      title="Terjemahkan pesan ini ke Bahasa Indonesia"
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
+                        msgTranslation?.visible
+                          ? 'bg-[#5842f5] text-white border-[#5842f5]'
+                          : 'theme-bg-subtle theme-border theme-text-muted hover:border-[#5842f5]/45 hover:text-[#5842f5]'
+                      }`}
                     >
-                      <BookOpen className="w-3.5 h-3.5" />
+                      <Languages className="w-3 h-3" />
+                      <span>ID</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerBreakdown(cleanBotText)}
+                      title="Bedah arti kata per kata"
+                      className="px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300"
+                    >
+                      <BookOpen className="w-3 h-3" />
                       <span>Bedah</span>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleCopyText(formatNaturalChatMessage(msg.text), msg.id)}
+                      onClick={() => handleCopyText(cleanBotText, msg.id)}
                       title="Salin pesan ini"
-                      className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
+                      className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/40 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold theme-text-muted hover:theme-text-main"
                     >
                       {copiedId === msg.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        <>
+                          <Check className="w-3 h-3 text-emerald-500" />
+                          <span className="text-emerald-600">Disalin</span>
+                        </>
                       ) : (
-                        <Copy className="w-3.5 h-3.5 theme-text-faint hover:theme-text-main" />
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Salin</span>
+                        </>
                       )}
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleAudioPlay(msg.id, msg.text)}
-                      title="Dengarkan pelafalan"
-                      className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
+                      onClick={() => togglePinMessage(msg.id)}
+                      title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
+                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
+                        isPinned
+                          ? 'text-amber-700 bg-amber-500/15 border-amber-500/35'
+                          : 'theme-bg-subtle theme-border theme-text-muted hover:theme-text-main hover:border-[#5842f5]/40'
+                      }`}
                     >
-                      {playingMessageId === msg.id ? (
-                        <VolumeX className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5 text-[#5842f5]" />
-                      )}
+                      <Pin className={`w-3 h-3 ${isPinned ? 'fill-amber-500 text-amber-500' : ''}`} />
+                      <span>{isPinned ? 'Disematkan' : 'Pin'}</span>
                     </button>
                   </div>
-                </div>
 
-                {msg.correction && (
-                  <div className="mt-1.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 space-y-1.5 shadow-2xs animate-pop-in">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-1.5 flex-wrap text-xs min-w-0">
-                        <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        {msg.correction.wrong_part && (
-                          <>
-                            <span className="line-through text-rose-500 font-semibold">
-                              {msg.correction.wrong_part}
-                            </span>
-                            <span className="theme-text-faint font-bold">→</span>
-                          </>
-                        )}
-                        <span className="font-extrabold text-emerald-600">
-                          {msg.correction.betterWay || msg.correction.native_upgrade}
-                        </span>
-                        {(msg.correction.betterWay || msg.correction.native_upgrade) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleAudioPlay(
-                                `corr_${msg.id}`,
-                                msg.correction.betterWay || msg.correction.native_upgrade
-                              )
-                            }
-                            title="Dengarkan versi natural"
-                            className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
-                          >
-                            {playingMessageId === `corr_${msg.id}` ? (
-                              <VolumeX className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
-                            ) : (
-                              <Volume2 className="w-3.5 h-3.5 text-[#5842f5]" />
-                            )}
-                          </button>
-                        )}
+                  {msg.correction && (
+                    <div className="mt-1 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 space-y-1.5 shadow-2xs animate-pop-in w-full">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap text-xs min-w-0">
+                          <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          {msg.correction.wrong_part && (
+                            <>
+                              <span className="line-through text-rose-500 font-semibold">
+                                {msg.correction.wrong_part}
+                              </span>
+                              <span className="theme-text-faint font-bold">→</span>
+                            </>
+                          )}
+                          <span className="font-extrabold text-emerald-600">
+                            {msg.correction.betterWay || msg.correction.native_upgrade}
+                          </span>
+                          {(msg.correction.betterWay || msg.correction.native_upgrade) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAudioPlay(
+                                  `corr_${msg.id}`,
+                                  msg.correction.betterWay || msg.correction.native_upgrade
+                                )
+                              }
+                              title="Dengarkan versi natural"
+                              className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
+                            >
+                              {playingMessageId === `corr_${msg.id}` ? (
+                                <VolumeX className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
+                              ) : (
+                                <Volume2 className="w-3.5 h-3.5 text-[#5842f5]" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const userIndex = idx - 1;
+                            setActiveCorrection({
+                              ...msg.correction,
+                              userText: userIndex >= 0 && messages[userIndex] ? messages[userIndex].text : ''
+                            });
+                            setShowCorrectionModal(true);
+                          }}
+                          className="text-[11px] font-extrabold text-[#5842f5] hover:underline shrink-0 cursor-pointer"
+                          title="Lihat penjelasan lengkap & contoh situasi"
+                        >
+                          Detail ↗
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const userIndex = idx - 1;
-                          setActiveCorrection({
-                            ...msg.correction,
-                            userText: userIndex >= 0 && messages[userIndex] ? messages[userIndex].text : ''
-                          });
-                          setShowCorrectionModal(true);
-                        }}
-                        className="text-[11px] font-extrabold text-[#5842f5] hover:underline shrink-0 cursor-pointer"
-                        title="Lihat penjelasan lengkap & contoh situasi"
-                      >
-                        Detail ↗
-                      </button>
+                      {(msg.correction.short_tip || msg.correction.explanation_id || msg.correction.roast) && (
+                        <p className="text-[11.5px] theme-text-muted font-medium leading-snug">
+                          {msg.correction.short_tip ||
+                            (msg.correction.explanation_id || msg.correction.roast).split(/(?<=[.!?])\s+/)[0]}
+                        </p>
+                      )}
                     </div>
-
-                    {(msg.correction.short_tip || msg.correction.explanation_id || msg.correction.roast) && (
-                      <p className="text-[11.5px] theme-text-muted font-medium leading-snug">
-                        {msg.correction.short_tip ||
-                          (msg.correction.explanation_id || msg.correction.roast).split(/(?<=[.!?])\s+/)[0]}
-                      </p>
-                    )}
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            </div>
+            </React.Fragment>
           );
         })}
 
         {/* Typing Indicator */}
         {isCharacterTyping && (
           <div className="flex items-start gap-2.5 animate-fade-in pl-1">
-            <MayaAvatar size="sm" className="mt-1 shrink-0" />
+            <MayaMascotAvatar mood="thinking" size="sm" className="mt-1" />
             <div className="space-y-1">
               <span className="text-[11px] font-bold theme-text-faint pl-0.5">
                 Kak Maya is typing...
@@ -931,9 +1272,9 @@ export default function ChatPractice() {
       </div>
 
       {/* 5. CHAT INPUT BAR */}
-      <div className="p-3.5 sm:p-4 border-t theme-border theme-bg-card shrink-0 space-y-2.5">
+      <div className="p-3.5 sm:p-4 border-t theme-border theme-bg-card shrink-0 space-y-2">
         {showScrollBottom && (
-          <div className="absolute right-4 bottom-24 z-20 animate-fade-in">
+          <div className="absolute right-4 bottom-28 z-20 animate-fade-in">
             <button
               type="button"
               onClick={() => scrollToBottom(true)}
@@ -951,23 +1292,89 @@ export default function ChatPractice() {
           </div>
         )}
 
-        <div className="relative flex items-end gap-2">
+        {/* Contextual Reply Hints / Quick Asks */}
+        {(() => {
+          const lastBot = messages.slice().reverse().find((m) => m.sender === 'bot');
+          const botHints = Array.isArray(lastBot?.replyHints) ? lastBot.replyHints : [];
+          const displayHints =
+            botHints.length > 0
+              ? botHints
+              : messages.length > 0 && messages.length <= 2
+              ? QUICK_FALLBACK_HINTS
+              : [];
+
+          if (displayHints.length === 0) return null;
+          return (
+            <div className="flex flex-col items-center gap-1.5 pb-0.5">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold theme-bg-subtle border theme-border theme-text-muted">
+                <Sparkles className="w-2.5 h-2.5 text-amber-500" />
+                <span>{botHints.length > 0 ? 'Ide balasan:' : 'Coba tanyakan ini:'}</span>
+              </span>
+              <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                {displayHints.map((hint, idx) => (
+                  <button
+                    key={`${hint}_${idx}`}
+                    type="button"
+                    onClick={() => handleInsertReplyHint(hint)}
+                    className="px-3 py-1 rounded-full text-[11px] font-semibold theme-bg-subtle theme-text-main border theme-border hover:border-[#5842f5] hover:text-[#5842f5] transition-colors cursor-pointer"
+                  >
+                    {hint}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {micError && (
+          <p className="text-[11px] font-semibold text-rose-500 px-1">{micError}</p>
+        )}
+
+        <div className="flex items-end gap-2 rounded-full theme-bg-subtle border theme-border px-3.5 py-2 transition-all focus-within:border-[#5842f5] focus-within:ring-2 focus-within:ring-[#5842f5]/20 shadow-2xs">
+          <Sparkles className="w-4 h-4 text-[#5842f5] shrink-0 mb-2 hidden sm:block opacity-80" />
+
           <textarea
             ref={inputRef}
             rows={1}
             value={inputText}
             onChange={handleTextareaChange}
             onKeyDown={handleKeyDown}
-            placeholder="Chat santai atau tanya apa aja ke Kak Maya (Indo / English / campur bebas)..."
+            placeholder={
+              isMicListening
+                ? 'Mendengarkan suara English kamu...'
+                : 'Chat dengan Kak Maya (Indo / English / campur bebas)...'
+            }
             disabled={isLoading}
-            className="flex-1 theme-bg-subtle border theme-border rounded-2xl py-3 px-4 text-[13.5px] theme-text-main focus:outline-hidden focus:border-[#5842f5] focus:ring-1 focus:ring-[#5842f5] placeholder:theme-text-faint font-medium transition-all resize-none max-h-32 min-h-[44px] leading-relaxed"
+            className="flex-1 bg-transparent border-0 outline-none focus:outline-none focus:ring-0 py-1 px-1 text-[13.5px] theme-text-main placeholder:theme-text-faint font-medium resize-none max-h-32 min-h-[28px] leading-relaxed"
           />
+
+          <button
+            type="button"
+            onClick={handleToggleMic}
+            disabled={isLoading}
+            title={
+              !micSupported
+                ? 'Browser belum mendukung voice input'
+                : isMicListening
+                ? 'Hentikan dikte suara'
+                : 'Dikte suara English (Mic)'
+            }
+            aria-label={isMicListening ? 'Hentikan dikte suara' : 'Dikte suara English'}
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 cursor-pointer disabled:opacity-40 ${
+              isMicListening
+                ? 'bg-rose-500 text-white animate-pulse shadow-sm shadow-rose-500/30'
+                : 'theme-bg-card border theme-border theme-text-muted hover:text-[#5842f5] hover:border-[#5842f5]/40'
+            }`}
+          >
+            {isMicListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
 
           <button
             type="button"
             onClick={() => handleSendMessage()}
             disabled={!inputText.trim() || isLoading}
-            className={`w-11 h-11 rounded-2xl bg-[#5842f5] text-white flex items-center justify-center hover:bg-[#4732d8] disabled:opacity-40 disabled:cursor-not-allowed shadow-sm shrink-0 mb-0.5 cursor-pointer btn-tactile ${
+            aria-label="Kirim pesan"
+            className={`w-10 h-9 rounded-full bg-gradient-to-r from-[#5842f5] to-indigo-500 text-white flex items-center justify-center hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm shrink-0 cursor-pointer btn-tactile ${
               inputText.trim() ? 'ring-2 ring-[#5842f5]/25' : ''
             }`}
           >
@@ -977,7 +1384,7 @@ export default function ChatPractice() {
 
         <div className="flex items-center justify-between text-[11px] theme-text-faint font-medium px-1 gap-2">
           <span className="theme-text-muted">
-            Ngobrol santai, cek tulisan, atau tanya arti kata — bebas campur Indo &amp; English
+            {ROLEPLAY_MODES.find((m) => m.id === chatMode)?.hint}
           </span>
           <span className="hidden sm:inline shrink-0">Enter untuk kirim • Shift+Enter baris baru</span>
         </div>
@@ -989,9 +1396,7 @@ export default function ChatPractice() {
           <div className="theme-bg-card border theme-border rounded-[28px] p-5 sm:p-7 max-w-lg w-full space-y-4 theme-card-shadow border-l-6 border-l-[#5842f5] animate-scale-up max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b theme-border pb-3.5 flex-wrap gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#5842f5]/15 text-[#5842f5] flex items-center justify-center shrink-0">
-                  <Flame className="w-5 h-5" />
-                </div>
+                <MayaMascotAvatar mood="surprised" size="md" />
                 <div className="min-w-0">
                   <h3 className="text-sm sm:text-base font-black uppercase tracking-wider theme-text-main">
                     Coach Ranglish Reality Check

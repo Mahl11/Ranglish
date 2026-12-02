@@ -62,9 +62,9 @@ export function clearChatSession(sessionKey = 'maya') {
 }
 
 /**
- * Sends chat message to /api/chat for unified Kak Maya (80% EN · 20% ID)
+ * Sends chat message to /api/chat for unified Kak Maya (95% EN · 5% ID)
  */
-export async function sendChatMessage(characterId = 'maya', message, previousMessages = []) {
+export async function sendChatMessage(characterId = 'maya', message, previousMessages = [], options = {}) {
   const cleanMsg = (message || '').trim();
 
   let historyList = Array.isArray(previousMessages) ? [...previousMessages] : [];
@@ -89,7 +89,8 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
     body: JSON.stringify({
       characterId: characterId || 'maya',
       message,
-      history
+      history,
+      mode: options?.mode || 'casual'
     })
   });
 

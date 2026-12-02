@@ -23,59 +23,16 @@ import {
 } from "lucide-react";
 import { sendChatMessage } from "../services/chatService";
 import { speakText, stopSpeech } from "../services/speech";
-import { formatNaturalChatMessage } from "./ChatPractice";
+import {
+  sanitizeTextForSpeech as sanitizeSpeechText,
+  formatNaturalChatMessage,
+  playChatSound as playSound,
+} from "../utils/chatHelpers";
 import ChatMessageContent from "./ChatMessageContent";
+import MayaMascotAvatar from "./MayaMascotAvatar";
 
 const MAYA_VOCAB_CHAT_KEY = "ranglish_maya_vocab_chat_sessions";
 const SOUND_KEY = "ranglish_maya_sound_enabled";
-
-// Clean text for speech synthesis
-function sanitizeSpeechText(text) {
-  if (!text) return "";
-  return text
-    .replace(/\*\*(.*?)\*\*/g, "$1")
-    .replace(/\*(.*?)\*/g, "$1")
-    .replace(/__(.*?)__/g, "$1")
-    .replace(/`(.*?)`/g, "$1")
-    .replace(/^#+\s+/gm, "")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/[\u{1F300}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, "")
-    .trim();
-}
-
-// Web Audio sound synthesizer for instant audio feedback
-function playSound(type = "send", enabled = true) {
-  if (!enabled || typeof window === "undefined") return;
-  try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (type === "send") {
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(540, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(840, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.04, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.08);
-    } else if (type === "receive") {
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.05, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.22);
-    }
-  } catch {
-    // Ignore audio context failures
-  }
-}
 
 // Format timestamp
 function formatTime(dateObj = new Date()) {
@@ -443,15 +400,7 @@ export default function MayaCompanionDrawer({
           <div className="p-4 sm:p-4.5 border-b theme-border-subtle flex items-center justify-between gap-3 bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-sky-500/10">
             <div className="flex items-center gap-3 min-w-0">
               {/* Maya Avatar with status badge */}
-              <div className="relative shrink-0">
-                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-sky-600 text-white flex items-center justify-center font-black text-base shadow-md shadow-indigo-500/20">
-                  M
-                </div>
-                <span
-                  className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-[#161927] ring-1 ring-emerald-500/30"
-                  title="Maya Aktif"
-                />
-              </div>
+              <MayaMascotAvatar mood={isTyping ? "thinking" : "smile"} size="md" showStatus={true} isTyping={isTyping} />
 
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -553,9 +502,7 @@ export default function MayaCompanionDrawer({
                   <div className="flex items-end gap-2 max-w-[88%] sm:max-w-[84%]">
                     {/* Maya Mini Avatar */}
                     {isMaya && (
-                      <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-indigo-600 to-sky-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs mb-1">
-                        M
-                      </div>
+                      <MayaMascotAvatar mood="smile" size="xs" className="mb-1" />
                     )}
 
                     <div
@@ -624,9 +571,7 @@ export default function MayaCompanionDrawer({
             {/* Typing Indicator */}
             {isTyping && (
               <div className="flex items-start gap-2 max-w-[80%]">
-                <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-indigo-600 to-sky-600 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
-                  M
-                </div>
+                <MayaMascotAvatar mood="thinking" size="xs" className="mt-0.5" />
                 <div className="theme-bg-card border theme-border rounded-2xl rounded-bl-sm px-4 py-3 shadow-xs space-y-1">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-indigo-500 animate-bounce" style={{ animationDelay: "0ms" }} />
