@@ -29,11 +29,25 @@ import {
   sanitizeResultPayload,
   detectInvalidInputType,
 } from "../utils/textClassifier";
+import { generateSentencePhonetics } from "../utils/sentenceTranslator";
 import FormattedText from "./FormattedText";
 
 const QUICK_SAMPLE_WORDS = ["worth it", "overwhelmed", "figure out", "catch up"];
 const FAB_POS_KEY = "ranglish_quick_vocab_fab_pos";
 const WIN_POS_KEY = "ranglish_quick_vocab_win_pos";
+
+function hasRawIpaSymbols(str) {
+  return /[əɔɪʊɛæʌɑʃʒθðŋːˈˌ]/.test(String(str || ""));
+}
+
+function normalizeDisplayWord(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.length >= 2 && /^[A-Z\s'-]+$/.test(s)) {
+    return s.toLowerCase();
+  }
+  return s;
+}
 
 function clampFabPos(x, y, width = 136, height = 48) {
   if (typeof window === "undefined") return { x, y };
@@ -49,7 +63,7 @@ function getDefaultWindowPos() {
   if (typeof window === "undefined") return { x: 256, y: 20 };
   const isDesktop = window.innerWidth >= 1024;
   return {
-    x: isDesktop ? 256 : 12,
+    x: isDesktop ? Math.max(16, window.innerWidth - 380) : 12,
     y: isDesktop ? 20 : 72,
   };
 }
@@ -142,6 +156,7 @@ export default function QuickVocabDrawer({
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [playingExIdx, setPlayingExIdx] = useState(null);
   const [copiedWord, setCopiedWord] = useState(false);
+  const [showMoreExamples, setShowMoreExamples] = useState(false);
   const [recentItems, setRecentItems] = useState([]);
   const [fabPos, setFabPos] = useState(() => {
     try {
@@ -197,6 +212,7 @@ export default function QuickVocabDrawer({
     height: 420,
   });
   const suppressClickRef = useRef(false);
+  const handleLookupRef = useRef(null);
 
   // Re-clamp floating button & window positions on viewport resize
   useEffect(() => {
@@ -292,13 +308,14 @@ export default function QuickVocabDrawer({
       const includes = [];
       for (const [k, entry] of Object.entries(DICTIONARY)) {
         const lower = k.toLowerCase();
+        const artiLower = String(entry?.arti || "").toLowerCase();
         if (lower.startsWith(clean)) {
           startsWith.push({
             word: k,
             arti: entry.arti,
             cara_baca: entry.cara_baca,
           });
-        } else if (lower.includes(clean)) {
+        } else if (lower.includes(clean) || artiLower.includes(clean)) {
           includes.push({
             word: k,
             arti: entry.arti,
@@ -336,6 +353,7 @@ export default function QuickVocabDrawer({
 
     setInvalidWarning(null);
     setShowSuggestions(false);
+    setShowMoreExamples(false);
     setIsLoading(true);
     setSearchedWord(clean);
     stopSpeech();
@@ -388,15 +406,37 @@ export default function QuickVocabDrawer({
     }
   };
 
-  const activeWordText =
+  const activeWordText = normalizeDisplayWord(
     result?.englishTerm ||
-    result?.correctedWord ||
-    result?.kata_terkoreksi ||
-    result?.word ||
-    result?.focusPhrase ||
-    result?.teks_asli ||
-    searchedWord ||
-    inputText.trim();
+      result?.correctedWord ||
+      result?.kata_terkoreksi ||
+      result?.word ||
+      result?.focusPhrase ||
+      result?.teks_asli ||
+      searchedWord ||
+      inputText.trim()
+  );
+
+  const rawCaraBaca = String(result?.cara_baca || "").trim();
+  const displayPhonetic = activeWordText
+    ? rawCaraBaca && !hasRawIpaSymbols(rawCaraBaca)
+      ? rawCaraBaca.replace(/^\/+|\/+$/g, "")
+      : generateSentencePhonetics(activeWordText)
+    : "";
+
+  handleLookupRef.current = handleLookup;
+
+  useEffect(() => {
+    const onQuickLookup = (e) => {
+      const targetWord = String(e.detail?.word || "").trim().toLowerCase();
+      if (!targetWord) return;
+      setIsOpen(true);
+      handleLookupRef.current?.(targetWord);
+    };
+    window.addEventListener("ranglish_quick_vocab_lookup", onQuickLookup);
+    return () =>
+      window.removeEventListener("ranglish_quick_vocab_lookup", onQuickLookup);
+  }, []);
 
   const handleMainSpeech = () => {
     if (isAudioPlaying) {
@@ -624,19 +664,20 @@ export default function QuickVocabDrawer({
             style={{
               left: `${effectiveWinPos.x}px`,
               top: `${effectiveWinPos.y}px`,
+              isolation: "isolate",
             }}
-            className={`fixed z-[9995] w-[calc(100vw-24px)] max-w-[340px] sm:max-w-[356px] max-h-[68vh] theme-bg-card border theme-border rounded-3xl shadow-2xl flex flex-col overflow-hidden ${
-              isWinDragging ? "ring-2 ring-[#5842f5]/40" : "animate-pop-in"
+            className={`fixed z-[9995] w-[calc(100vw-24px)] max-w-[340px] sm:max-w-[360px] max-h-[78vh] theme-bg-card border-2 border-[#5842f5]/35 rounded-3xl shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)] ring-1 ring-black/10 flex flex-col overflow-hidden ${
+              isWinDragging ? "ring-2 ring-[#5842f5]/50" : "animate-pop-in"
             }`}
           >
-            {/* Minimalist Draggable Header */}
+            {/* Minimalist Draggable Header (100% solid surface) */}
             <div
               onPointerDown={handleWinPointerDown}
               onPointerMove={handleWinPointerMove}
               onPointerUp={handleWinPointerUp}
               onPointerCancel={handleWinPointerUp}
               title="Geser untuk memindahkan jendela"
-              className="px-3.5 py-2.5 border-b theme-border-subtle flex items-center justify-between gap-2 bg-gradient-to-r from-[#5842f5]/10 via-indigo-500/8 to-sky-500/10 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+              className="px-3.5 py-2.5 border-b theme-border theme-bg-subtle flex items-center justify-between gap-2 shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <GripVertical className="w-3.5 h-3.5 theme-text-faint shrink-0" />
@@ -646,8 +687,8 @@ export default function QuickVocabDrawer({
                 <h3 className="font-extrabold text-[13px] theme-text-main truncate">
                   Cari Vocab
                 </h3>
-                <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/25 shrink-0">
-                  Kamus
+                <span className="hidden sm:inline text-[9.5px] font-bold theme-text-faint shrink-0">
+                  · Geser
                 </span>
               </div>
 
@@ -733,7 +774,7 @@ export default function QuickVocabDrawer({
             </div>
 
             {/* Compact Scrollable Body */}
-            <div className="flex-1 overflow-y-auto p-3 sm:p-3.5 space-y-3">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-3.5 pb-4 space-y-3 theme-bg-card">
               {isLoading && (
                 <div className="theme-bg-subtle border theme-border rounded-2xl p-4 flex items-center justify-center gap-2.5 text-center">
                   <div className="w-5 h-5 rounded-full border-2 border-[#5842f5] border-t-transparent animate-spin shrink-0" />
@@ -773,9 +814,12 @@ export default function QuickVocabDrawer({
                               ID → EN
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold bg-emerald-500/15 text-emerald-600 border border-emerald-500/25">
+                          <span
+                            title="Otomatis tersimpan ke Riwayat Vocab"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold bg-emerald-500/15 text-emerald-600 border border-emerald-500/25"
+                          >
                             <Check className="w-2.5 h-2.5" />
-                            Tersimpan
+                            Riwayat
                           </span>
                         </div>
                         {result.direction === "id-en" && result.sourceIndonesian && (
@@ -783,9 +827,9 @@ export default function QuickVocabDrawer({
                             Dari: "{result.sourceIndonesian}"
                           </p>
                         )}
-                        {result.cara_baca && (
+                        {displayPhonetic && (
                           <p className="text-[11px] font-mono text-[#5842f5] font-bold mt-0.5">
-                            {result.cara_baca}
+                            /{displayPhonetic}/
                           </p>
                         )}
                       </div>
@@ -850,61 +894,81 @@ export default function QuickVocabDrawer({
                     </p>
                   </div>
 
-                  {/* Contoh Penggunaan (up to 2 compact cards) */}
+                  {/* Contoh Penggunaan (1 contoh utama biar ringkas & cepat dibaca) */}
                   {Array.isArray(result.penggunaan) &&
-                    result.penggunaan.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[10px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1">
-                          <FileText className="w-3 h-3 text-amber-500" />
-                          <span>Contoh</span>
-                        </div>
+                    result.penggunaan.length > 0 && (() => {
+                      const validExamples = result.penggunaan
+                        .map((ex, idx) => ({ parsed: parseQuickExample(ex), idx }))
+                        .filter((item) => Boolean(item.parsed.en));
+                      if (validExamples.length === 0) return null;
+                      const visibleExamples = showMoreExamples
+                        ? validExamples.slice(0, 3)
+                        : validExamples.slice(0, 1);
 
-                        {result.penggunaan.slice(0, 2).map((ex, idx) => {
-                          const parsed = parseQuickExample(ex);
-                          if (!parsed.en) return null;
-                          const isSpeakingEx = playingExIdx === idx;
-
-                          return (
-                            <div
-                              key={idx}
-                              className="p-2.5 rounded-xl theme-bg-subtle border theme-border flex items-start gap-2"
-                            >
-                              <div className="flex-1 min-w-0 space-y-0.5">
-                                {parsed.situasi && (
-                                  <span className="inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[#5842f5]/10 text-[#5842f5]">
-                                    {parsed.situasi}
-                                  </span>
-                                )}
-                                <p className="text-xs font-bold theme-text-main leading-snug">
-                                  "{parsed.en}"
-                                </p>
-                                {parsed.id && (
-                                  <p className="text-[11px] theme-text-muted leading-snug">
-                                    {parsed.id}
-                                  </p>
-                                )}
-                              </div>
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-[10px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1">
+                              <FileText className="w-3 h-3 text-amber-500" />
+                              <span>Contoh</span>
+                            </div>
+                            {validExamples.length > 1 && (
                               <button
                                 type="button"
-                                onClick={() => handleExampleSpeech(parsed.en, idx)}
-                                className={`p-1.5 rounded-lg border transition shrink-0 cursor-pointer ${
-                                  isSpeakingEx
-                                    ? "bg-[#5842f5] text-white border-[#5842f5]"
-                                    : "theme-bg-card theme-border text-[#5842f5] hover:border-[#5842f5]"
-                                }`}
-                                aria-label={`Dengar contoh ${idx + 1}`}
+                                onClick={() => setShowMoreExamples((v) => !v)}
+                                className="text-[10.5px] font-bold text-[#5842f5] hover:underline cursor-pointer"
                               >
-                                {isSpeakingEx ? (
-                                  <VolumeX className="w-3 h-3" />
-                                ) : (
-                                  <Volume2 className="w-3 h-3" />
-                                )}
+                                {showMoreExamples
+                                  ? "Ringkas"
+                                  : `Lihat +${Math.min(validExamples.length, 3) - 1} contoh`}
                               </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                            )}
+                          </div>
+
+                          {visibleExamples.map(({ parsed, idx }) => {
+                            const isSpeakingEx = playingExIdx === idx;
+                            return (
+                              <div
+                                key={idx}
+                                className="p-2.5 rounded-xl theme-bg-subtle border theme-border flex items-start gap-2"
+                              >
+                                <div className="flex-1 min-w-0 space-y-0.5">
+                                  {parsed.situasi && (
+                                    <span className="inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-[#5842f5]/10 text-[#5842f5]">
+                                      {parsed.situasi}
+                                    </span>
+                                  )}
+                                  <p className="text-xs font-bold theme-text-main leading-snug">
+                                    "{parsed.en}"
+                                  </p>
+                                  {parsed.id && (
+                                    <p className="text-[11px] theme-text-muted leading-snug">
+                                      {parsed.id}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleExampleSpeech(parsed.en, idx)}
+                                  className={`p-1.5 rounded-lg border transition shrink-0 cursor-pointer ${
+                                    isSpeakingEx
+                                      ? "bg-[#5842f5] text-white border-[#5842f5]"
+                                      : "theme-bg-card theme-border text-[#5842f5] hover:border-[#5842f5]"
+                                  }`}
+                                  aria-label={`Dengar contoh ${idx + 1}`}
+                                >
+                                  {isSpeakingEx ? (
+                                    <VolumeX className="w-3 h-3" />
+                                  ) : (
+                                    <Volume2 className="w-3 h-3" />
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                   {/* Catatan / Nuansa */}
                   {result.catatan && (

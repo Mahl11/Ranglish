@@ -27,18 +27,24 @@ function checkRateLimit(ip) {
 /**
  * Call Google Gemini API directly with Native JSON Schema support.
  */
-async function callGemini(systemPrompt, userPrompt, apiKey) {
-  const models = [
-    "gemini-flash-lite-latest",
+async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "") {
+  const baseModels = [
     "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-flash-latest",
-    "gemini-3.5-flash",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3-flash-preview",
   ];
+  const models =
+    preferredModel &&
+    typeof preferredModel === "string" &&
+    preferredModel.startsWith("gemini-") &&
+    !preferredModel.includes("/")
+      ? [preferredModel, ...baseModels.filter((m) => m !== preferredModel)]
+      : baseModels;
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     try {
       const response = await fetch(
@@ -89,15 +95,99 @@ async function callGemini(systemPrompt, userPrompt, apiKey) {
   return { success: false };
 }
 
+async function callOpenRouterCascade({
+  messages,
+  preferredModel,
+  temperature,
+  max_tokens,
+  openrouterKey,
+  origin,
+}) {
+  const baseFreeModels = [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "openrouter/free",
+  ];
+  const isPreferredOpenRouter =
+    typeof preferredModel === "string" &&
+    preferredModel.includes("/") &&
+    (preferredModel.endsWith(":free") || preferredModel === "openrouter/free");
+
+  const candidates = isPreferredOpenRouter
+    ? [preferredModel, ...baseFreeModels.filter((m) => m !== preferredModel)]
+    : baseFreeModels;
+
+  let lastStatus = 500;
+  let lastErrorData = null;
+
+  for (const candidateModel of candidates) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6500);
+
+    try {
+      const response = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${openrouterKey.trim()}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": origin,
+            "X-Title": "Ranglish App",
+          },
+          body: JSON.stringify({
+            model: candidateModel,
+            messages,
+            temperature: typeof temperature === "number" ? temperature : 0.3,
+            max_tokens: typeof max_tokens === "number" ? max_tokens : 800,
+          }),
+        }
+      );
+
+      clearTimeout(timeoutId);
+
+      const data = await response.json().catch(() => null);
+      const content = data?.choices?.[0]?.message?.content;
+
+      if (response.ok && typeof content === "string" && content.trim().length > 0) {
+        return { ok: true, data };
+      }
+
+      lastStatus = response.status || 502;
+      lastErrorData = data;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err.name === "AbortError") {
+        lastStatus = 504;
+        lastErrorData = { error: `OpenRouter API timeout (${candidateModel})` };
+      } else {
+        lastStatus = 500;
+        lastErrorData = { error: err.message || "Gagal menghubungi OpenRouter API" };
+      }
+    }
+  }
+
+  return { ok: false, status: lastStatus, data: lastErrorData };
+}
+
 /**
  * Cascading Multi-Provider Proxy:
- * 1. Google Gemini 3.5 Flash (Super fast, Native JSON schema, 100% free)
- * 2. OpenRouter API (Fallback backup)
+ * 1. Google Gemini Flash (Super fast, Native JSON schema, 100% free)
+ * 2. OpenRouter Free Cascade (Fallback backup)
  */
 export default async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
   // 1. Only allow POST method
   if (req.method !== "POST") {
-    res.setHeader("Allow", ["POST"]);
+    res.setHeader("Allow", ["POST", "OPTIONS"]);
     return res.status(405).json({ error: "Method Not Allowed" });
   }
 
@@ -143,10 +233,35 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Server belum dikonfigurasi API key" });
   }
 
-  // 4. PRIORITY 1: Try Google Gemini API first
+  const origin =
+    req.headers.origin ||
+    req.headers.referer ||
+    "https://ranglish.vercel.app";
+
+  const prefersOpenRouter =
+    typeof model === "string" &&
+    model.includes("/") &&
+    (model.endsWith(":free") || model === "openrouter/free");
+
+  // If user explicitly chose an OpenRouter model, try it first, then fall back to Gemini
+  if (prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
+    const orFirst = await callOpenRouterCascade({
+      messages,
+      preferredModel: model,
+      temperature,
+      max_tokens,
+      openrouterKey,
+      origin,
+    });
+    if (orFirst.ok) {
+      return res.status(200).json(orFirst.data);
+    }
+  }
+
+  // 4. PRIORITY 1: Google Gemini API
   if (geminiKey && geminiKey.trim()) {
     try {
-      const geminiResult = await callGemini(systemMessage, userMessage, geminiKey.trim());
+      const geminiResult = await callGemini(systemMessage, userMessage, geminiKey.trim(), model);
       if (geminiResult.success) {
         return res.status(200).json({
           provider: "gemini",
@@ -167,59 +282,22 @@ export default async function handler(req, res) {
     }
   }
 
-  // 5. PRIORITY 2: Fallback to OpenRouter
-  if (openrouterKey && openrouterKey.trim()) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 9000);
-
-    try {
-      const origin =
-        req.headers.origin ||
-        req.headers.referer ||
-        "https://ranglish.vercel.app";
-
-      const response = await fetch(
-        "https://openrouter.ai/api/v1/chat/completions",
-        {
-          method: "POST",
-          signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${openrouterKey.trim()}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": origin,
-            "X-Title": "Ranglish App",
-          },
-          body: JSON.stringify({
-            model: model || "openrouter/free",
-            messages,
-            temperature: typeof temperature === "number" ? temperature : 0.3,
-            max_tokens: typeof max_tokens === "number" ? max_tokens : 800,
-          }),
-        }
-      );
-
-      clearTimeout(timeoutId);
-
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        return res
-          .status(response.status)
-          .json(data || { error: `OpenRouter error: ${response.statusText}` });
-      }
-
-      return res.status(200).json(data);
-    } catch (err) {
-      clearTimeout(timeoutId);
-      if (err.name === "AbortError") {
-        return res
-          .status(504)
-          .json({ error: "OpenRouter API request timeout (8000ms)" });
-      }
-      return res
-        .status(500)
-        .json({ error: err.message || "Gagal menghubungi OpenRouter API" });
+  // 5. PRIORITY 2: Fallback to OpenRouter Free Cascade
+  if (!prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
+    const orFallback = await callOpenRouterCascade({
+      messages,
+      preferredModel: model,
+      temperature,
+      max_tokens,
+      openrouterKey,
+      origin,
+    });
+    if (orFallback.ok) {
+      return res.status(200).json(orFallback.data);
     }
+    return res
+      .status(orFallback.status || 500)
+      .json(orFallback.data || { error: "Gagal menghubungi OpenRouter API" });
   }
 
   return res.status(500).json({ error: "Semua provider AI tidak dapat dihubungi" });

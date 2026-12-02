@@ -110,6 +110,126 @@ export async function fetchDualTranslationDetails(text) {
   };
 }
 
+async function queryGtxSingle(clean, sl = 'auto', tl = 'id', timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sl
+    )}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(clean)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!res.ok) return { translated: '', detectedLang: '' };
+    const data = await res.json();
+    const translated = Array.isArray(data?.[0])
+      ? data[0].map((item) => item?.[0]).filter(Boolean).join('').trim()
+      : '';
+    const detectedLang = typeof data?.[2] === 'string' ? data[2].toLowerCase() : '';
+    return { translated, detectedLang };
+  } catch {
+    clearTimeout(timeoutId);
+    return { translated: '', detectedLang: '' };
+  }
+}
+
+async function queryMyMemoryPair(clean, langpair = 'en|id', timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      clean
+    )}&langpair=${encodeURIComponent(langpair)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!res.ok) return '';
+    const data = await res.json();
+    const txt = data?.responseData?.translatedText || '';
+    if (!txt || txt.toLowerCase().includes('mymemory warning')) return '';
+    return txt.trim();
+  } catch {
+    clearTimeout(timeoutId);
+    return '';
+  }
+}
+
+/**
+ * Bidirectional live translator with automatic source-language detection (EN <-> ID).
+ * Handles single-word Indonesian queries (e.g. "bahagia", "kecewa") that static word lists miss.
+ */
+export async function fetchBidirectionalTranslation(text, preferIndoToEn = false) {
+  const clean = String(text || '').trim();
+  if (!clean) {
+    return { direction: 'en-id', detectedLang: '', translation: '' };
+  }
+
+  const lowerClean = clean.toLowerCase();
+
+  if (preferIndoToEn) {
+    const [gtxRes, myMemRes] = await Promise.all([
+      queryGtxSingle(clean, 'id', 'en'),
+      queryMyMemoryPair(clean, 'id|en'),
+    ]);
+    const raw =
+      (gtxRes.translated && gtxRes.translated.toLowerCase() !== lowerClean && gtxRes.translated) ||
+      (myMemRes && myMemRes.toLowerCase() !== lowerClean && myMemRes) ||
+      '';
+    return {
+      direction: 'id-en',
+      detectedLang: 'id',
+      translation: raw,
+    };
+  }
+
+  const autoRes = await queryGtxSingle(clean, 'auto', 'id');
+
+  // If Google GTX identifies Indonesian OR echoes back identical text, flip direction to id -> en
+  if (
+    autoRes.detectedLang === 'id' ||
+    autoRes.detectedLang === 'ms' ||
+    (autoRes.translated && autoRes.translated.toLowerCase() === lowerClean)
+  ) {
+    const [gtxEn, myMemEn] = await Promise.all([
+      queryGtxSingle(clean, 'id', 'en'),
+      queryMyMemoryPair(clean, 'id|en'),
+    ]);
+    const enCandidate =
+      (gtxEn.translated && gtxEn.translated.toLowerCase() !== lowerClean && gtxEn.translated) ||
+      (myMemEn && myMemEn.toLowerCase() !== lowerClean && myMemEn) ||
+      '';
+    if (enCandidate) {
+      return {
+        direction: 'id-en',
+        detectedLang: autoRes.detectedLang || 'id',
+        translation: enCandidate,
+      };
+    }
+  }
+
+  if (autoRes.translated && autoRes.translated.toLowerCase() !== lowerClean) {
+    return {
+      direction: 'en-id',
+      detectedLang: autoRes.detectedLang || 'en',
+      translation: normalizePronounsToJaksel(autoRes.translated),
+    };
+  }
+
+  // Fallback to MyMemory en|id if GTX auto lookup failed
+  const myMemId = await queryMyMemoryPair(clean, 'en|id');
+  if (myMemId && myMemId.toLowerCase() !== lowerClean) {
+    return {
+      direction: 'en-id',
+      detectedLang: 'en',
+      translation: normalizePronounsToJaksel(myMemId),
+    };
+  }
+
+  return {
+    direction: 'en-id',
+    detectedLang: autoRes.detectedLang || '',
+    translation: '',
+  };
+}
+
 /**
  * Idiom & Phrasal Verb Dictionary with historical etymology,
  * register notes, and verified 3-situation examples.

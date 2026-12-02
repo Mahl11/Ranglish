@@ -7,6 +7,9 @@ import {
   validateAndSanitizeExample,
   detectSentenceTone,
   regenerateAlternativeExample,
+  fetchLiveTranslation,
+  fetchBidirectionalTranslation,
+  normalizePronounsToJaksel,
 } from "./freeTranslator.js";
 import {
   generateSmartSentenceAnalysis,
@@ -612,6 +615,7 @@ export function extractCleanResponse(rawContent, text, options = {}) {
   );
 
   const rawArti = sanitizeText(artiMatch?.[1] || "");
+  const rawCatatan = sanitizeText(catatanMatch?.[1] || "");
   if (rawArti && !rawArti.toLowerCase().includes("thinking process")) {
     const rawKataTerkoreksi = sanitizeText(kataTerkoreksiMatch?.[1] || "");
     const candidateTypo =
@@ -718,6 +722,36 @@ export function extractCleanResponse(rawContent, text, options = {}) {
   return null;
 }
 
+const ENGLISH_DEF_PREFIX_REGEX =
+  /^(?:the (?:act|state|process|quality|condition|action|fact|practice) of|a (?:person|thing|state|process|group|part) (?:who|that|which|of))\b/i;
+
+export function isPoisonedFallbackEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+
+  const catatanLower = String(entry.catatan || "").toLowerCase();
+  if (
+    catatanLower.includes("kosakata otentik bahasa inggris") ||
+    catatanLower.includes("dengarkan audio pelafalannya di sebelah kanan")
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(entry.penggunaan)) {
+    const hasPlaceholderExample = entry.penggunaan.some((ex) => {
+      const txt = typeof ex === "string" ? ex : ex?.id || "";
+      return /contoh pemakaian kata .* dalam kalimat nyata/i.test(String(txt));
+    });
+    if (hasPlaceholderExample) return true;
+  }
+
+  const arti = String(entry.arti || "").trim();
+  if (arti && ENGLISH_DEF_PREFIX_REGEX.test(arti)) {
+    return true;
+  }
+
+  return false;
+}
+
 function sanitizeText(str) {
   if (typeof str !== "string") return "";
   return str
@@ -783,7 +817,8 @@ export const lookupVocabulary = async (text, options = {}) => {
     (wordCount <= 3 || isDirectDictMatch) &&
     !isOldRobotNote &&
     !hasCoffeeCatchup &&
-    !hasBadTemplate;
+    !hasBadTemplate &&
+    !isPoisonedFallbackEntry(instantData);
 
   // If already in built-in dictionary, return immediately (0ms latency)
   if (isBuiltIn) {
@@ -800,7 +835,7 @@ export const lookupVocabulary = async (text, options = {}) => {
   if (!isIndoInput && isSupabaseConfigured() && wordCount <= 12) {
     try {
       const cloudData = await searchCloudVocab(clean);
-      if (cloudData && cloudData.arti) {
+      if (cloudData && cloudData.arti && !isPoisonedFallbackEntry(cloudData)) {
         console.log(`[Ranglish Engine] Found in Supabase Cloud: "${clean}" (0ms latency, saved AI tokens)`);
         return sanitizeResultPayload({
           ...cloudData,
@@ -822,11 +857,11 @@ export const lookupVocabulary = async (text, options = {}) => {
   let aiErrorReason = null;
 
   console.log(
-    `[Ranglish Engine] [AI-First] Calling AI model (${activeModel}) for: "${clean}" (Timeout 7000ms)...`,
+    `[Ranglish Engine] [AI-First] Calling AI model (${activeModel}) for: "${clean}" (Timeout 11500ms)...`,
   );
 
   try {
-    rawContent = await makeFetchCall(null, activeModel, clean, 7000, isIndoInput);
+    rawContent = await makeFetchCall(null, activeModel, clean, 11500, isIndoInput);
     console.log(
       `[Ranglish Engine] [AI-Success] AI successfully responded for: "${clean}"`,
     );
@@ -841,41 +876,68 @@ export const lookupVocabulary = async (text, options = {}) => {
     ? extractCleanResponse(rawContent, clean, { ...options, isIndoInput })
     : null;
 
-  // Fallback ID -> EN via Google Translate GTX bila AI gagal saat query berbahasa Indonesia
-  if ((!cleanedData || !cleanedData.arti || cleanedData.direction !== "id-en") && isIndoInput) {
+  // Bidirectional Live Translation Fallback when AI failed, echoed input, or missed ID -> EN detection
+  const needsBidirectionalFallback =
+    !cleanedData ||
+    !cleanedData.arti ||
+    cleanedData.arti.toLowerCase().trim() === clean.toLowerCase().trim() ||
+    (isIndoInput && cleanedData.direction !== "id-en");
+
+  if (needsBidirectionalFallback && !isSong) {
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=id&tl=en&dt=t&q=${encodeURIComponent(clean)}`;
-      const res = await fetch(gtxUrl, { method: "GET", signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const gtxJson = await res.json();
-        const translatedEn = Array.isArray(gtxJson?.[0])
-          ? gtxJson[0].map((item) => item[0]).filter(Boolean).join("").trim()
-          : "";
-        if (translatedEn && translatedEn.toLowerCase() !== clean.toLowerCase()) {
+      const biRes = await fetchBidirectionalTranslation(clean, isIndoInput);
+      if (biRes?.translation && biRes.direction === "id-en") {
+        const translatedEn = biRes.translation;
+        cleanedData = {
+          direction: "id-en",
+          sourceIndonesian: clean,
+          englishTerm: translatedEn,
+          word: translatedEn,
+          teks_asli: translatedEn,
+          arti: `Padanan bahasa Inggris untuk "${clean}" adalah "${translatedEn}".`,
+          cara_baca: generateSentencePhonetics(translatedEn),
+          penggunaan: [
+            {
+              situasi: "Contoh kalimat bahasa Inggris",
+              en: `You can naturally say "${translatedEn}" in daily conversation.`,
+              id: `Lu bisa pake ungkapan "${translatedEn}" buat bilang "${clean}" secara natural.`,
+            },
+          ],
+          catatan: `Hasil terjemahan Indonesia → Inggris dari "${clean}".`,
+        };
+      } else if (
+        biRes?.translation &&
+        (!cleanedData ||
+          !cleanedData.arti ||
+          cleanedData.arti.toLowerCase().trim() === clean.toLowerCase().trim())
+      ) {
+        if (wordCount === 1) {
+          const dictData = await fetchFreeDictionaryData(clean, biRes.translation).catch(() => null);
+          if (dictData?.arti) {
+            cleanedData = dictData;
+          }
+        }
+        if (!cleanedData || !cleanedData.arti) {
+          cleanedData = await generateRichSentenceAnalysis(clean, 1, {
+            ...options,
+            classifiedType,
+          }).catch(() => null);
+        }
+        if (!cleanedData || !cleanedData.arti) {
           cleanedData = {
-            direction: "id-en",
-            sourceIndonesian: clean,
-            englishTerm: translatedEn,
-            word: translatedEn,
-            teks_asli: translatedEn,
-            arti: `Padanan bahasa Inggris untuk "${clean}" adalah "${translatedEn}".`,
-            cara_baca: generateSentencePhonetics(translatedEn),
+            arti: biRes.translation,
+            cara_baca: generateSentencePhonetics(clean),
             penggunaan: [
-              {
-                situasi: "Contoh kalimat bahasa Inggris",
-                en: `You can naturally say "${translatedEn}" in daily conversation.`,
-                id: `Lu bisa pake ungkapan "${translatedEn}" buat bilang "${clean}" secara natural.`,
-              },
+              `"Finding the right context for ${clean} helps a lot." ("Nemu konteks yang pas buat '${biRes.translation}' ngebantu banget.")`,
             ],
-            catatan: `Hasil terjemahan Indonesia → Inggris dari "${clean}".`,
+            catatan: `Terjemahan cepat Inggris → Indonesia untuk "${clean}".`,
+            confidenceLevel: "medium",
+            success: true,
           };
         }
       }
     } catch {
-      // Lanjut ke fallback standar bila offline
+      // Proceed to standard fallback stages below
     }
   }
 
@@ -958,7 +1020,13 @@ export const lookupVocabulary = async (text, options = {}) => {
   const finalClassification = cleanedData?.classification || classification;
 
   // Asynchronously save to Supabase Cloud for cross-device collective learning!
-  if (isSupabaseConfigured() && cleanedData && cleanedData.arti && wordCount <= 12) {
+  if (
+    isSupabaseConfigured() &&
+    cleanedData &&
+    cleanedData.arti &&
+    !isPoisonedFallbackEntry(cleanedData) &&
+    wordCount <= 12
+  ) {
     const cloudWord =
       cleanedData.direction === "id-en" && cleanedData.englishTerm
         ? cleanedData.englishTerm
