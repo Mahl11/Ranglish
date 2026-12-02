@@ -1,7 +1,14 @@
 import React from 'react';
 import { BookOpen, Clock, GraduationCap, MessageSquare, Mic } from 'lucide-react';
+import { playSfx } from '../services/soundEngine';
 
 export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 }) {
+  const handleSelectTab = (tabId) => {
+    if (tabId !== activeTab) {
+      playSfx('click');
+    }
+    setActiveTab(tabId);
+  };
   const navItems = [
     {
       id: 'vocab',
@@ -48,7 +55,7 @@ export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 })
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => handleSelectTab(item.id)}
                 className="relative flex-1 min-w-0 flex flex-col items-center justify-end pb-1 pt-0.5 group"
                 aria-label={item.label}
               >

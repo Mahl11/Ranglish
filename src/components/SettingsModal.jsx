@@ -17,6 +17,11 @@ import {
   Radio,
   Circle,
   Volume2,
+  Music,
+  Zap,
+  Play,
+  Pause,
+  BookOpen,
 } from 'lucide-react';
 import {
   getSettings,
@@ -25,6 +30,14 @@ import {
   getAppTheme,
   setAppTheme,
 } from '../services/storage';
+import {
+  AUDIO_SETTINGS_EVENT,
+  BGM_TRACKS,
+  getAudioRuntimeState,
+  saveAudioSettings,
+  toggleBgm,
+  playSfx,
+} from '../services/soundEngine';
 import {
   DEFAULT_POINTER_EFFECTS,
   POINTER_EFFECTS_EVENT,
@@ -438,10 +451,12 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
 
   const [pointerSettings, setPointerSettings] = useState(DEFAULT_POINTER_EFFECTS);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
 
   useEffect(() => {
     setPointerSettings(getPointerEffectsSettings());
     setReducedMotion(getPrefersReducedMotion());
+    setAudioState(getAudioRuntimeState());
 
     const syncTheme = (e) => {
       if (e.detail) setSelectedTheme(e.detail);
@@ -449,9 +464,13 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     const syncPointerEffects = (e) => {
       setPointerSettings(e.detail || getPointerEffectsSettings());
     };
+    const syncAudioSettings = () => {
+      setAudioState(getAudioRuntimeState());
+    };
 
     window.addEventListener('ranglish_theme_changed', syncTheme);
     window.addEventListener(POINTER_EFFECTS_EVENT, syncPointerEffects);
+    window.addEventListener(AUDIO_SETTINGS_EVENT, syncAudioSettings);
 
     let mql = null;
     const onMotionChange = (e) => setReducedMotion(e.matches);
@@ -467,6 +486,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     return () => {
       window.removeEventListener('ranglish_theme_changed', syncTheme);
       window.removeEventListener(POINTER_EFFECTS_EVENT, syncPointerEffects);
+      window.removeEventListener(AUDIO_SETTINGS_EVENT, syncAudioSettings);
       if (mql) {
         if (typeof mql.removeEventListener === 'function') {
           mql.removeEventListener('change', onMotionChange);
@@ -494,6 +514,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
 
     setPointerSettings(getPointerEffectsSettings());
     setReducedMotion(getPrefersReducedMotion());
+    setAudioState(getAudioRuntimeState());
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -662,7 +683,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
               </label>
 
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {DEFAULT_MODELS.map((model) => (
+                {DEFAULT_MODELS.map((model, idx) => (
                   <label
                     key={model.id}
                     className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition ${
@@ -684,21 +705,251 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
                       />
                       <span>{model.name}</span>
                     </div>
-                    {model.id.includes('gemini') ? (
+                    {idx === 0 ? (
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-extrabold border border-indigo-500/30 shrink-0">
                         PRIMARY
                       </span>
-                    ) : model.id.includes('free') ? (
+                    ) : model.id.includes('gemini') && !model.id.includes('/') ? (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/20 text-sky-600 dark:text-sky-400 font-extrabold border border-sky-500/30 shrink-0">
+                        FREE · GEMINI
+                      </span>
+                    ) : (
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-extrabold border border-emerald-500/30 shrink-0">
                         FREE
                       </span>
-                    ) : null}
+                    )}
                   </label>
                 ))}
               </div>
             </div>
 
-            {/* SECTION 3: EFEK POINTER */}
+            {/* SECTION 3: MUSIK BELAJAR & EFEK SUARA */}
+            <div className="space-y-3 pt-3 border-t theme-border-subtle">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold theme-text-main uppercase tracking-wider flex items-center gap-1.5">
+                  <Music className="w-3.5 h-3.5 text-[#5842f5]" />
+                  <span>Musik Belajar & Efek Suara</span>
+                </span>
+
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                    audioState.isBgmPlaying
+                      ? 'bg-[#5842f5]/15 text-[#5842f5] border-[#5842f5]/30'
+                      : 'theme-bg-subtle theme-text-faint theme-border'
+                  }`}
+                >
+                  {audioState.isMicPaused
+                    ? 'Senyap (Mic)'
+                    : audioState.isDucked
+                    ? 'Mengecil (TTS)'
+                    : audioState.isBgmPlaying
+                    ? 'Memutar'
+                    : 'Mati'}
+                </span>
+              </div>
+
+              {/* Master Backsound Toggle */}
+              <div
+                className={`p-3.5 rounded-2xl border-2 transition flex items-center justify-between gap-3 ${
+                  audioState.isBgmPlaying
+                    ? 'bg-[#5842f5]/12 border-[#5842f5]/50 shadow-xs'
+                    : 'theme-bg-subtle theme-border'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setAudioState((prev) => { toggleBgm(); return { ...prev, ...getAudioRuntimeState() }; })}
+                    aria-label={audioState.isBgmPlaying ? 'Jeda musik' : 'Putar musik'}
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition cursor-pointer ${
+                      audioState.isBgmPlaying
+                        ? 'bg-[#5842f5] text-white'
+                        : 'theme-bg-card theme-text-main border theme-border'
+                    }`}
+                  >
+                    {audioState.isBgmPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Play className="w-4 h-4 ml-0.5" />
+                    )}
+                  </button>
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-extrabold theme-text-main">
+                      Musik Latar Belajar (Backsound)
+                    </p>
+                    <p className="text-[11px] theme-text-muted mt-0.5">
+                      Musik belajar ceria & groovy · otomatis kecil saat TTS bicara.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={audioState.isBgmPlaying}
+                  onChange={(next) => {
+                    const updated = saveAudioSettings({ bgmEnabled: next });
+                    setAudioState({ ...updated, ...getAudioRuntimeState() });
+                  }}
+                  ariaLabel="Aktifkan Musik Latar Belajar"
+                />
+              </div>
+
+              {/* 4 Preset Suasana */}
+              <div className="grid grid-cols-2 gap-2">
+                {BGM_TRACKS.map((track) => {
+                  const selected = audioState.bgmTrackId === track.id;
+                  const TrackIcon =
+                    track.icon === 'sun'
+                      ? Sun
+                      : track.icon === 'sparkles'
+                      ? Sparkles
+                      : track.icon === 'zap'
+                      ? Zap
+                      : track.icon === 'coffee'
+                      ? Coffee
+                      : Music;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => {
+                        const updated = saveAudioSettings({
+                          bgmTrackId: track.id,
+                          bgmEnabled: true,
+                        });
+                        setAudioState({ ...updated, ...getAudioRuntimeState() });
+                      }}
+                      className={`p-2.5 rounded-2xl border text-left transition cursor-pointer flex items-start gap-2 ${
+                        selected
+                          ? 'bg-[#5842f5]/12 border-[#5842f5] ring-1 ring-[#5842f5]/30'
+                          : 'theme-bg-subtle theme-border hover:border-[#5842f5]/40'
+                      }`}
+                    >
+                      <TrackIcon
+                        className={`w-4 h-4 mt-0.5 shrink-0 ${
+                          selected ? 'text-[#5842f5]' : 'theme-text-muted'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[12px] font-extrabold theme-text-main truncate">
+                          {track.label}
+                        </p>
+                        <p className="text-[10.5px] theme-text-muted line-clamp-1">
+                          {track.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Volume Musik + Auto-Ducking */}
+              <div className="p-3 rounded-2xl theme-bg-subtle border theme-border space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[11.5px] font-bold theme-text-main">
+                    Volume Musik ({Math.round(audioState.bgmVolume * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round(audioState.bgmVolume * 100)}
+                    onChange={(e) => {
+                      const vol = Number(e.target.value) / 100;
+                      const updated = saveAudioSettings({ bgmVolume: vol });
+                      setAudioState({ ...updated, ...getAudioRuntimeState() });
+                    }}
+                    aria-label="Volume Musik"
+                    className="w-36 accent-[#5842f5] cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t theme-border-subtle">
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-extrabold theme-text-main">
+                      Auto-Ducking Pintar
+                    </p>
+                    <p className="text-[10.5px] theme-text-muted">
+                      Otomatis mengecil saat audio TTS bicara & senyap saat merekam mic.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={audioState.autoDuckOnSpeech}
+                    onChange={(next) => {
+                      const updated = saveAudioSettings({ autoDuckOnSpeech: next });
+                      setAudioState({ ...updated, ...getAudioRuntimeState() });
+                    }}
+                    ariaLabel="Aktifkan Auto-Ducking Pintar"
+                  />
+                </div>
+              </div>
+
+              {/* SFX Toggle + Volume + Quick Test */}
+              <div className="p-3 rounded-2xl theme-bg-subtle border theme-border space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-extrabold theme-text-main">
+                      Efek Suara Fantasi / Isekai (SFX)
+                    </p>
+                    <p className="text-[10.5px] theme-text-muted">
+                      Nuansa kristal mana, harpa sihir, & portal ala dunia fantasi RPG.
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={audioState.sfxEnabled}
+                    onChange={(next) => {
+                      const updated = saveAudioSettings({ sfxEnabled: next });
+                      setAudioState({ ...updated, ...getAudioRuntimeState() });
+                      if (next) playSfx('click');
+                    }}
+                    ariaLabel="Aktifkan Efek Suara SFX"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t theme-border-subtle">
+                  <span className="text-[11.5px] font-bold theme-text-main">
+                    Volume SFX ({Math.round(audioState.sfxVolume * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    disabled={!audioState.sfxEnabled}
+                    value={Math.round(audioState.sfxVolume * 100)}
+                    onChange={(e) => {
+                      const vol = Number(e.target.value) / 100;
+                      const updated = saveAudioSettings({ sfxVolume: vol });
+                      setAudioState({ ...updated, ...getAudioRuntimeState() });
+                    }}
+                    aria-label="Volume Efek Suara"
+                    className="w-36 accent-[#5842f5] cursor-pointer disabled:opacity-40"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10.5px] font-bold theme-text-faint mr-1">Tes SFX:</span>
+                  {[
+                    { id: 'click', label: 'Kristal' },
+                    { id: 'shuffle', label: 'Harpa Sihir' },
+                    { id: 'correct', label: 'Mana Benar' },
+                    { id: 'wrong', label: 'Spell Fizz' },
+                    { id: 'micStart', label: 'Portal Mic' },
+                    { id: 'levelUp', label: 'Rank Up!' },
+                    { id: 'receive', label: 'Peri Chat' },
+                  ].map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      disabled={!audioState.sfxEnabled}
+                      onClick={() => playSfx(sample.id)}
+                      className="px-2.5 py-1 rounded-xl text-[11px] font-bold theme-bg-card border theme-border theme-text-main hover:border-[#5842f5]/50 transition cursor-pointer disabled:opacity-40"
+                    >
+                      {sample.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* SECTION 4: EFEK POINTER */}
             <div className="space-y-3 pt-3 border-t theme-border-subtle">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold theme-text-main uppercase tracking-wider flex items-center gap-1.5">
@@ -813,6 +1064,38 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
                     );
                   })}
                 </div>
+              </div>
+            </div>
+
+            {/* SECTION 5: TENTANG & LISENSI DATA */}
+            <div className="space-y-2 pt-3 border-t theme-border-subtle">
+              <span className="text-xs font-extrabold theme-text-main uppercase tracking-wider flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5 text-[#5842f5]" />
+                <span>Tentang & Lisensi Data</span>
+              </span>
+
+              <div className="p-3 rounded-2xl theme-bg-subtle border theme-border">
+                <p className="text-[11px] leading-relaxed theme-text-muted">
+                  Core English wordlist adapted from the{' '}
+                  <a
+                    href="https://www.newgeneralservicelist.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#5842f5] hover:underline"
+                  >
+                    New General Service List (NGSL)
+                  </a>{' '}
+                  by Browne, Culligan &amp; Phillips (
+                  <a
+                    href="https://creativecommons.org/licenses/by-sa/4.0/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#5842f5] hover:underline"
+                  >
+                    CC-BY-SA 4.0
+                  </a>
+                  ).
+                </p>
               </div>
             </div>
           </div>

@@ -1,6 +1,7 @@
 // Robust Dual-Engine Audio Pronunciation Service for Ranglish
 // 1. Tier 1 (Primary): Native Cloud Audio Stream (/api/tts MP3, chunked for any length) - Consistent studio female US English
 // 2. Tier 2 (Fallback): Web Speech API (speechSynthesis) with strict natural/female voice priority (avoiding robotic Microsoft David)
+import { setSpeechDucking } from './soundEngine.js';
 
 let currentAudio = null;
 let currentUtterance = null;
@@ -135,6 +136,7 @@ function pickBestEnglishVoice(voices = []) {
  */
 export const stopSpeech = () => {
   playbackSessionId += 1;
+  setSpeechDucking(false);
 
   if (currentAudio) {
     try {
@@ -188,13 +190,19 @@ function speakWithWebSpeech(cleanText, options = {}, sessionId = playbackSession
       }
 
       utterance.onstart = () => {
-        if (sessionId === playbackSessionId && options.onStart) options.onStart();
+        if (sessionId === playbackSessionId) {
+          setSpeechDucking(true);
+          if (options.onStart) options.onStart();
+        }
       };
 
       utterance.onend = () => {
         currentUtterance = null;
         if (window._activeUtterance) window._activeUtterance = null;
-        if (sessionId === playbackSessionId && options.onEnd) options.onEnd();
+        if (sessionId === playbackSessionId) {
+          setSpeechDucking(false);
+          if (options.onEnd) options.onEnd();
+        }
       };
 
       utterance.onerror = (e) => {
@@ -202,6 +210,7 @@ function speakWithWebSpeech(cleanText, options = {}, sessionId = playbackSession
         currentUtterance = null;
         if (window._activeUtterance) window._activeUtterance = null;
         if (sessionId === playbackSessionId) {
+          setSpeechDucking(false);
           if (options.onError) options.onError(e);
           if (options.onEnd) options.onEnd();
         }
@@ -265,6 +274,7 @@ export const speakText = (text, options = {}) => {
 
     if (index >= chunks.length) {
       currentAudio = null;
+      setSpeechDucking(false);
       if (options.onEnd) options.onEnd();
       return;
     }
@@ -277,6 +287,7 @@ export const speakText = (text, options = {}) => {
 
       audio.onplay = () => {
         if (activeSession !== playbackSessionId) return;
+        setSpeechDucking(true);
         if (!hasNotifiedStart) {
           hasNotifiedStart = true;
           if (options.onStart) options.onStart();
@@ -301,9 +312,12 @@ export const speakText = (text, options = {}) => {
       if (playPromise !== undefined) {
         playPromise
           .then(() => {
-            if (activeSession === playbackSessionId && !hasNotifiedStart) {
-              hasNotifiedStart = true;
-              if (options.onStart) options.onStart();
+            if (activeSession === playbackSessionId) {
+              setSpeechDucking(true);
+              if (!hasNotifiedStart) {
+                hasNotifiedStart = true;
+                if (options.onStart) options.onStart();
+              }
             }
           })
           .catch((playErr) => {

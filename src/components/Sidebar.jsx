@@ -14,10 +14,22 @@ import {
   LogIn,
   LogOut,
   Cloud,
+  Music,
+  Play,
+  Pause,
+  SkipForward,
 } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
 import { TOTAL_PRACTICE_LEVELS } from '../services/practiceStorage';
 import { useAuth } from '../context/AuthContext';
+import {
+  AUDIO_SETTINGS_EVENT,
+  BGM_TRACKS,
+  getAudioRuntimeState,
+  toggleBgm,
+  cycleBgmTrack,
+  playSfx,
+} from '../services/soundEngine';
 import {
   POINTER_EFFECTS_EVENT,
   POINTER_EFFECT_ITEMS,
@@ -49,10 +61,12 @@ export default function Sidebar({
   const { user, profile, isAdmin, isAuthenticated, syncStatus, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
+  const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
 
   useEffect(() => {
     setCurrentTheme(getAppTheme());
     setActiveEffectCount(getActiveEffectCount(getPointerEffectsSettings()));
+    setAudioState(getAudioRuntimeState());
 
     const handleThemeChange = (e) => {
       if (e.detail) {
@@ -62,12 +76,17 @@ export default function Sidebar({
     const handlePointerEffectsChange = (e) => {
       setActiveEffectCount(getActiveEffectCount(e.detail || getPointerEffectsSettings()));
     };
+    const handleAudioChange = () => {
+      setAudioState(getAudioRuntimeState());
+    };
 
     window.addEventListener('ranglish_theme_changed', handleThemeChange);
     window.addEventListener(POINTER_EFFECTS_EVENT, handlePointerEffectsChange);
+    window.addEventListener(AUDIO_SETTINGS_EVENT, handleAudioChange);
     return () => {
       window.removeEventListener('ranglish_theme_changed', handleThemeChange);
       window.removeEventListener(POINTER_EFFECTS_EVENT, handlePointerEffectsChange);
+      window.removeEventListener(AUDIO_SETTINGS_EVENT, handleAudioChange);
     };
   }, []);
 
@@ -176,7 +195,10 @@ export default function Sidebar({
           return (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                if (item.id !== activeTab) playSfx('click');
+                setActiveTab(item.id);
+              }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-bold text-[13.5px] transition-all relative text-left group ${
                 isActive
                   ? 'bg-[#5842f5] text-white shadow-sm'
@@ -278,6 +300,80 @@ export default function Sidebar({
             </span>
           </button>
         )}
+
+        {/* Study Music Mini-Widget */}
+        {(() => {
+          const activeTrack =
+            BGM_TRACKS.find((t) => t.id === audioState.bgmTrackId) || BGM_TRACKS[0];
+          const isPlaying = Boolean(audioState.isBgmPlaying);
+          const statusLabel = audioState.isMicPaused
+            ? 'Mic'
+            : audioState.isDucked
+            ? 'TTS'
+            : isPlaying
+            ? 'Aktif'
+            : 'Mati';
+
+          return (
+            <div
+              className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-2xl border transition ${
+                isPlaying
+                  ? 'bg-[#5842f5]/10 border-[#5842f5]/35'
+                  : 'theme-bg-subtle theme-border'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => toggleBgm()}
+                title={isPlaying ? 'Jeda musik belajar' : 'Putar musik belajar'}
+                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+              >
+                <span
+                  className={`w-6 h-6 rounded-xl flex items-center justify-center shrink-0 transition ${
+                    isPlaying
+                      ? 'bg-[#5842f5] text-white shadow-2xs'
+                      : 'theme-bg-card theme-text-muted border theme-border group-hover:border-[#5842f5]/40'
+                  }`}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-3 h-3" />
+                  ) : (
+                    <Play className="w-3 h-3 ml-0.5" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1">
+                    <Music className="w-3 h-3 text-[#5842f5] shrink-0" />
+                    <span className="text-[11px] font-extrabold theme-text-main truncate">
+                      {activeTrack.label}
+                    </span>
+                  </div>
+                </div>
+              </button>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border ${
+                    isPlaying
+                      ? 'bg-[#5842f5]/15 text-[#5842f5] border-[#5842f5]/30'
+                      : 'theme-bg-card theme-text-faint theme-border'
+                  }`}
+                >
+                  {statusLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => cycleBgmTrack()}
+                  title="Ganti suasana musik belajar"
+                  aria-label="Ganti suasana musik belajar"
+                  className="p-1 rounded-lg theme-bg-card border theme-border theme-text-muted hover:text-[#5842f5] hover:border-[#5842f5]/40 transition cursor-pointer"
+                >
+                  <SkipForward className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         <button
           type="button"

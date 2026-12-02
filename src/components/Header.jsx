@@ -1,24 +1,38 @@
 import React, { useState, useEffect } from 'react';
-import { Sun, Moon, Coffee, Flame, Settings, LogIn, LogOut, ShieldCheck } from 'lucide-react';
+import { Sun, Moon, Coffee, Flame, Settings, LogIn, LogOut, ShieldCheck, Music } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
 import { useAuth } from '../context/AuthContext';
+import {
+  AUDIO_SETTINGS_EVENT,
+  getAudioRuntimeState,
+  toggleBgm,
+} from '../services/soundEngine';
 
 export default function Header({ streakCount = 0, onOpenSettings, onOpenAuth, onSelectTab }) {
   const { user, profile, isAdmin, isAuthenticated, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [isBgmPlaying, setIsBgmPlaying] = useState(() => getAudioRuntimeState().isBgmPlaying);
 
   useEffect(() => {
     setCurrentTheme(getAppTheme());
+    setIsBgmPlaying(getAudioRuntimeState().isBgmPlaying);
 
     const handleThemeChange = (e) => {
       if (e.detail) {
         setCurrentTheme(e.detail);
       }
     };
+    const handleAudioChange = () => {
+      setIsBgmPlaying(getAudioRuntimeState().isBgmPlaying);
+    };
 
     window.addEventListener('ranglish_theme_changed', handleThemeChange);
-    return () => window.removeEventListener('ranglish_theme_changed', handleThemeChange);
+    window.addEventListener(AUDIO_SETTINGS_EVENT, handleAudioChange);
+    return () => {
+      window.removeEventListener('ranglish_theme_changed', handleThemeChange);
+      window.removeEventListener(AUDIO_SETTINGS_EVENT, handleAudioChange);
+    };
   }, []);
 
   const cycleTheme = () => {
@@ -73,6 +87,20 @@ export default function Header({ streakCount = 0, onOpenSettings, onOpenAuth, on
             {currentTheme === 'standar' && <Sun className="w-4 h-4 text-[#5842f5]" />}
             {currentTheme === 'malam' && <Moon className="w-4 h-4 text-[#7c6cf0]" />}
             {currentTheme === 'kalem' && <Coffee className="w-4 h-4 text-[#5842f5]" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleBgm()}
+            aria-label={isBgmPlaying ? 'Jeda musik belajar' : 'Putar musik belajar'}
+            title={isBgmPlaying ? 'Musik belajar aktif (klik untuk jeda)' : 'Putar musik belajar'}
+            className={`p-2 rounded-xl border transition active:scale-90 flex items-center justify-center ${
+              isBgmPlaying
+                ? 'bg-[#5842f5] text-white border-[#5842f5] shadow-xs'
+                : 'theme-bg-subtle hover:theme-bg-card theme-text-main theme-border'
+            }`}
+          >
+            <Music className="w-4 h-4" />
           </button>
 
           <button
