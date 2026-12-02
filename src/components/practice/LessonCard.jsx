@@ -10,6 +10,64 @@ import {
 } from 'lucide-react';
 import { speakText, stopSpeech } from '../../services/speech';
 
+function normalizeLookupToken(token) {
+  return String(token || '')
+    .replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function triggerQuickVocabLookup(rawToken) {
+  const word = normalizeLookupToken(rawToken);
+  if (!word || word.length < 2) return;
+  window.dispatchEvent(
+    new CustomEvent('ranglish_quick_vocab_lookup', {
+      detail: { word },
+    })
+  );
+}
+
+function renderInteractivePassage(passage, keyWords = [], linkingWord = null) {
+  if (!passage) return null;
+  const keyWordSet = new Set(
+    keyWords.map((k) => normalizeLookupToken(k?.word)).filter(Boolean)
+  );
+  const linkingTarget = normalizeLookupToken(linkingWord?.word);
+
+  return passage.split(/([A-Za-z]+(?:['’-][A-Za-z]+)*)/g).map((part, idx) => {
+    const clean = normalizeLookupToken(part);
+    if (!clean || clean.length < 2 || !/^[A-Za-z]/.test(part)) {
+      return <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>;
+    }
+
+    const isKeyWord = keyWordSet.has(clean);
+    const isLinking = Boolean(linkingTarget && clean === linkingTarget);
+
+    let tokenStyle =
+      'hover:bg-[#5842f5]/15 hover:text-[#5842f5] rounded px-0.5 transition-colors cursor-pointer';
+    if (isKeyWord) {
+      tokenStyle =
+        'text-[#5842f5] dark:text-[#a59bff] font-bold underline decoration-dotted underline-offset-4 hover:bg-[#5842f5]/15 rounded px-0.5 transition-colors cursor-pointer';
+    } else if (isLinking) {
+      tokenStyle =
+        'text-emerald-600 dark:text-emerald-400 font-bold underline decoration-dotted underline-offset-4 hover:bg-emerald-500/15 rounded px-0.5 transition-colors cursor-pointer';
+    }
+
+    return (
+      <button
+        key={`tok-${idx}`}
+        type="button"
+        onClick={() => triggerQuickVocabLookup(part)}
+        title={`Klik untuk arti "${clean}"`}
+        aria-label={`Cari arti kata ${part}`}
+        className={`inline text-left font-inherit leading-inherit focus:outline-none focus:ring-1 focus:ring-[#5842f5]/50 ${tokenStyle}`}
+      >
+        {part}
+      </button>
+    );
+  });
+}
+
 export default function LessonCard({
   level,
   onBackToLadder,
@@ -83,9 +141,14 @@ export default function LessonCard({
         {/* Reading Passage Box */}
         <div className="rounded-2xl border theme-border theme-bg-subtle/60 p-4">
           <div className="flex items-center justify-between gap-2 mb-2.5">
-            <span className="text-[10.5px] font-extrabold tracking-wider uppercase theme-text-faint">
-              READING PASSAGE
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10.5px] font-extrabold tracking-wider uppercase theme-text-faint">
+                READING PASSAGE
+              </span>
+              <span className="text-[10.5px] font-semibold text-[#5842f5] bg-[#5842f5]/10 border border-[#5842f5]/20 px-2 py-0.5 rounded-full">
+                Klik kata mana saja untuk arti instan
+              </span>
+            </div>
 
             <div className="flex items-center gap-1.5">
               <button
@@ -127,7 +190,7 @@ export default function LessonCard({
           </div>
 
           <p className="text-[14.5px] sm:text-[15px] leading-relaxed theme-text-main font-medium">
-            {level.passage}
+            {renderInteractivePassage(level.passage, level.keyWords, level.linkingWord)}
           </p>
         </div>
 
@@ -171,8 +234,13 @@ export default function LessonCard({
                       )}
                     </button>
 
-                    <div className="min-w-0">
-                      <p className="text-[14px] font-extrabold theme-text-main leading-tight">
+                    <button
+                      type="button"
+                      onClick={() => triggerQuickVocabLookup(kw.word)}
+                      title={`Buka kamus cepat "${kw.word}"`}
+                      className="min-w-0 text-left hover:opacity-80 transition cursor-pointer"
+                    >
+                      <p className="text-[14px] font-extrabold theme-text-main leading-tight hover:text-[#5842f5] transition-colors">
                         {kw.word}
                       </p>
                       {kw.phonetic && (
@@ -180,7 +248,7 @@ export default function LessonCard({
                           /{kw.phonetic}/
                         </p>
                       )}
-                    </div>
+                    </button>
                   </div>
 
                   <span className="text-[12.5px] sm:text-[13px] theme-text-muted font-medium text-right max-w-[54%]">

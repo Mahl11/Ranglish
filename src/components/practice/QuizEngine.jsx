@@ -9,6 +9,7 @@ import {
   Square,
 } from 'lucide-react';
 import { speakText, stopSpeech } from '../../services/speech';
+import { playSfx } from '../../services/soundEngine';
 import { triggerConfetti } from '../PointerEffects';
 
 export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
@@ -42,6 +43,7 @@ export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
     setSelectedKey(optionKey);
 
     const correct = optionKey === currentQuestion.correctKey;
+    playSfx(correct ? 'correct' : 'wrong');
     if (correct) {
       let cx = event?.clientX;
       let cy = event?.clientY;

@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import SpeakingRecorder from './SpeakingRecorder';
 import ConfettiBurst from './ConfettiBurst';
+import ManaCrystal3D from '../three/ManaCrystal3D';
+import { playSfx } from '../../services/soundEngine';
 
 export default function LevelResult({
   level,
@@ -29,6 +31,9 @@ export default function LevelResult({
 
   useEffect(() => {
     setDisplayScore(0);
+    if (score >= 3) {
+      playSfx('levelUp');
+    }
     if (score === 0) return;
 
     let current = 0;
@@ -81,8 +86,11 @@ export default function LevelResult({
       {/* Body */}
       <div className="p-5 space-y-5">
         {/* Dark Score Summary Card with Confetti Celebration */}
-        <div className="practice-score-card relative overflow-hidden rounded-3xl px-5 pt-7 pb-6 text-center space-y-4 shadow-lg animate-pop-in">
+        <div className="practice-score-card relative overflow-hidden rounded-3xl px-5 pt-6 pb-6 text-center space-y-3.5 shadow-lg animate-pop-in">
           <ConfettiBurst active={passed} />
+
+          {/* Interactive 3D Mana Crystal Trophy */}
+          <ManaCrystal3D score={score} passed={passed} />
 
           {passed && (
             <div className="relative z-20 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 animate-pop-in">

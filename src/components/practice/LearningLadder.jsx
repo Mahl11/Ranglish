@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Check, Star, Flame, Play, Sparkles, ChevronDown } from 'lucide-react';
+import {
+  Lock,
+  Check,
+  Star,
+  Flame,
+  Play,
+  Sparkles,
+  ChevronDown,
+  MapPin,
+  Map as MapIcon,
+} from 'lucide-react';
 import { isLevelUnlocked, getClearedCount, getEffectiveStreak } from '../../services/practiceStorage';
+import { playSfx } from '../../services/soundEngine';
 
 export default function LearningLadder({
   stages,
@@ -8,6 +19,7 @@ export default function LearningLadder({
   progress,
   selectedLevelId,
   onSelectLevel,
+  onOpenWorldMap,
 }) {
   const [lockedHint, setLockedHint] = useState(null);
 
@@ -75,9 +87,9 @@ export default function LearningLadder({
   };
 
   return (
-    <div className="practice-map-surface rounded-3xl p-4 sm:p-5 relative overflow-hidden transition-colors">
+    <div className="practice-island-sky rounded-3xl p-4 sm:p-5 relative overflow-hidden transition-colors">
       {/* Top Stage & Progress Summary Header */}
-      <div className="flex items-start justify-between gap-3 mb-4">
+      <div className="flex items-start justify-between gap-3 mb-3.5 relative z-10">
         <div className="min-w-0">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider uppercase text-[#5842f5]">
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -104,30 +116,46 @@ export default function LearningLadder({
       </div>
 
       {/* Overall Progress Bar */}
-      <div className="w-full h-2 rounded-full theme-bg-card border theme-border-subtle overflow-hidden mb-3">
+      <div className="w-full h-2 rounded-full theme-bg-card/85 border theme-border-subtle overflow-hidden mb-3 relative z-10">
         <div
           className="h-full rounded-full bg-gradient-to-r from-[#5842f5] to-[#f59e0b] transition-all duration-500"
           style={{ width: `${Math.round((clearedCount / totalLevels) * 100)}%` }}
         />
       </div>
 
-      {/* Stage Count + Expand/Collapse All Bar */}
-      <div className="flex items-center justify-between gap-2 mb-4">
+      {/* Stage Count + Expand/Collapse + World Map Quick Action */}
+      <div className="flex items-center justify-between gap-2 mb-4 relative z-10 flex-wrap">
         <span className="text-[11px] font-extrabold theme-text-muted">
-          {stages.length} Stage · {totalLevels} Level
+          {stages.length} Pulau · {totalLevels} Level
         </span>
-        <button
-          type="button"
-          onClick={handleToggleAllStages}
-          className="text-[11px] font-extrabold text-[#5842f5] hover:underline cursor-pointer"
-        >
-          {allExpanded ? 'Ringkas Stage' : 'Buka Semua Stage'}
-        </button>
+
+        <div className="flex items-center gap-2.5">
+          {onOpenWorldMap && (
+            <button
+              type="button"
+              onClick={() => {
+                playSfx('click');
+                onOpenWorldMap();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/30 hover:bg-[#5842f5] hover:text-white transition cursor-pointer"
+            >
+              <MapIcon className="w-3 h-3" />
+              <span>Peta Lengkap</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleToggleAllStages}
+            className="text-[11px] font-extrabold text-[#5842f5] hover:underline cursor-pointer"
+          >
+            {allExpanded ? 'Ringkas' : 'Buka Semua'}
+          </button>
+        </div>
       </div>
 
       {/* Locked Hint Toast */}
       {lockedHint && (
-        <div className="mb-4 px-3.5 py-2.5 rounded-2xl practice-error-box text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in">
+        <div className="mb-4 px-3.5 py-2.5 rounded-2xl practice-error-box text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in relative z-10">
           <span>{lockedHint}</span>
           <button
             type="button"
@@ -139,47 +167,101 @@ export default function LearningLadder({
         </div>
       )}
 
-      {/* Stage Sections & Winding Level Nodes */}
-      <div className="space-y-3.5">
-        {stages.map((stage) => {
+      {/* Floating Island Trail & Collapsible Level Nodes */}
+      <div className="space-y-2.5 relative z-10">
+        {stages.map((stage, stageIdx) => {
+          const stageNumber = stageIdx + 1;
           const stageLevels = levels.filter((lvl) => lvl.stageId === stage.id);
           const clearedInStage = stageLevels.filter(
             (lvl) => progress?.levels?.[String(lvl.id)]?.passed
           ).length;
           const anyUnlocked = stageLevels.some((lvl) => isLevelUnlocked(lvl.id, progress));
+          const isCompleted = stageLevels.length > 0 && clearedInStage === stageLevels.length;
+          const isCurrentStage = activeLevel?.stageId === stage.id;
           const isOpen = Boolean(expandedStages[stage.id]);
+          const isLastStage = stageIdx === stages.length - 1;
 
           return (
-            <div key={stage.id} className="space-y-2">
-              {/* Clickable Collapsible Stage Header */}
+            <div key={stage.id} className="space-y-2 relative">
+              {/* Clickable Floating Island Stage Card */}
               <button
                 type="button"
-                onClick={() => toggleStage(stage.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border transition cursor-pointer ${
+                onClick={() => {
+                  playSfx('click');
+                  toggleStage(stage.id);
+                }}
+                className={`group w-full flex items-center gap-3 p-2.5 rounded-3xl border text-left transition-all cursor-pointer relative ${
                   isOpen
-                    ? 'theme-bg-card border-[#5842f5]/35 shadow-2xs'
-                    : 'theme-bg-card/75 theme-border hover:border-[#5842f5]/35'
+                    ? 'theme-bg-card/95 border-[#5842f5]/45 shadow-md'
+                    : isCurrentStage
+                    ? 'theme-bg-card/90 border-amber-400/60 shadow-sm hover:border-[#5842f5]'
+                    : 'theme-bg-card/80 theme-border hover:border-[#5842f5]/40'
                 }`}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wider uppercase truncate ${
+                {/* Floating Island Thumbnail */}
+                <div className="relative w-20 h-20 shrink-0 flex items-center justify-center">
+                  {isCurrentStage && (
+                    <span
+                      className="absolute -top-1 left-1/2 -translate-x-1/2 z-20 inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#5842f5] text-white shadow-sm animate-bounce"
+                      title="Pulau Aktif"
+                    >
+                      <MapPin className="w-3 h-3" />
+                    </span>
+                  )}
+                  <img
+                    src={`/islands/${stage.id}.webp`}
+                    alt={`Pulau Stage ${stageNumber}: ${stage.title}`}
+                    loading="lazy"
+                    style={{ animationDelay: `${(stageIdx % 5) * 0.4}s` }}
+                    className={`w-full h-full object-contain select-none transition-transform duration-300 ${
                       anyUnlocked
-                        ? 'bg-[#5842f5]/12 text-[#5842f5]'
-                        : 'theme-bg-subtle theme-text-faint'
+                        ? 'animate-island-float drop-shadow-[0_6px_12px_rgba(88,66,245,0.28)] group-hover:scale-105'
+                        : 'grayscale-[0.35] opacity-70 drop-shadow-[0_4px_8px_rgba(15,23,42,0.18)]'
                     }`}
-                  >
-                    {stage.badge}
-                  </span>
+                  />
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                {/* Stage Meta & Progress Pill */}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-extrabold tracking-wider uppercase ${
+                        isCompleted
+                          ? 'bg-emerald-500 text-white'
+                          : anyUnlocked
+                          ? 'bg-[#5842f5] text-white'
+                          : 'theme-bg-subtle theme-text-faint border theme-border'
+                      }`}
+                    >
+                      Stage {stageNumber}
+                    </span>
+
+                    {isCompleted && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-emerald-600">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                        Tuntas
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-[13.5px] font-extrabold theme-text-main truncate">
+                    {stage.title}
+                  </p>
+                  <p className="text-[11px] theme-text-muted font-medium truncate">
+                    {stage.subtitle}
+                  </p>
+                </div>
+
+                {/* Right Counter / Lock + Expand Arrow */}
+                <div className="flex items-center gap-1.5 shrink-0 pr-1">
                   {anyUnlocked ? (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold theme-bg-subtle theme-text-muted border theme-border">
+                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-[#5842f5]/12 text-[#5842f5] border border-[#5842f5]/25">
                       {clearedInStage}/{stageLevels.length}
                     </span>
                   ) : (
-                    <Lock className="w-3.5 h-3.5 theme-text-faint" />
+                    <span className="w-6 h-6 rounded-full theme-bg-subtle theme-text-faint flex items-center justify-center border theme-border">
+                      <Lock className="w-3 h-3" />
+                    </span>
                   )}
                   <ChevronDown
                     className={`w-4 h-4 theme-text-muted transition-transform duration-200 ${
@@ -189,7 +271,7 @@ export default function LearningLadder({
                 </div>
               </button>
 
-              {/* Winding Vertical Path */}
+              {/* Winding Vertical Path (when Island expanded) */}
               {isOpen && (
                 <div className="relative flex flex-col items-center gap-4 py-2">
                 {stageLevels.map((level, idx) => {
@@ -320,10 +402,33 @@ export default function LearningLadder({
                 })}
                 </div>
               )}
+
+              {/* Glowing sky dotted trail connector between islands */}
+              {!isLastStage && (
+                <div className="flex justify-center py-0.5" aria-hidden="true">
+                  <div className="h-4 border-l-2 border-dashed border-[#5842f5]/35" />
+                </div>
+              )}
             </div>
           );
         })}
       </div>
+
+      {onOpenWorldMap && (
+        <div className="pt-4 mt-2 flex justify-center relative z-10">
+          <button
+            type="button"
+            onClick={() => {
+              playSfx('click');
+              onOpenWorldMap();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-extrabold theme-bg-card theme-text-main border theme-border hover:border-[#5842f5] hover:text-[#5842f5] shadow-2xs btn-tactile cursor-pointer"
+          >
+            <MapIcon className="w-3.5 h-3.5 text-[#5842f5]" />
+            <span>Lihat Peta 10 Pulau Lengkap</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
