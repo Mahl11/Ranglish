@@ -32,8 +32,11 @@ import {
 } from '../../services/practiceStorage';
 import { sendChatMessage } from '../../services/chatService';
 import { speakText, stopSpeech } from '../../services/speech';
+import { playSfx } from '../../services/soundEngine';
 import PrepGuideCard from './PrepGuideCard';
 import SpeakingRecorder from './SpeakingRecorder';
+import GrimoireCard3D from '../three/GrimoireCard3D';
+import MayaMascotAvatar from '../MayaMascotAvatar';
 
 const STANCE_OPTIONS = [
   {
@@ -153,6 +156,7 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
     if (isRolling) return;
     stopSpeech();
     setPlayingKey(null);
+    playSfx('shuffle');
 
     const pool =
       targetCategory === 'Semua'
@@ -392,14 +396,11 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
             </button>
           </div>
 
-          {/* Statement Hero Card */}
-          <div
-            key={activeStatement.id}
-            className={`theme-bg-card border theme-border rounded-3xl p-5 sm:p-6 theme-card-shadow space-y-4 transition-all ${
-              isRolling
-                ? 'ring-2 ring-amber-400/60 scale-[0.985] opacity-85'
-                : 'animate-card-shuffle'
-            }`}
+          {/* Statement Hero Card (3D Grimoire Flip & Parallax Tilt) */}
+          <GrimoireCard3D
+            cardKey={activeStatement.id}
+            isRolling={isRolling}
+            className="theme-bg-card border theme-border rounded-3xl p-5 sm:p-6 theme-card-shadow space-y-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -484,7 +485,7 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                 })}
               </div>
             </div>
-          </div>
+          </GrimoireCard3D>
 
           {/* Step 1: Pilih Posisi + Contekan Alur PREP (Tanpa Ngetik) */}
           <div className="theme-bg-card border theme-border rounded-3xl p-5 theme-card-shadow space-y-4">
@@ -505,7 +506,10 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setStance(opt.id)}
+                    onClick={() => {
+                      if (stance !== opt.id) playSfx('stance');
+                      setStance(opt.id);
+                    }}
                     className={`flex flex-col items-center justify-center gap-1 px-2.5 py-3 rounded-2xl border text-center cursor-pointer btn-tactile ${
                       isActive
                         ? `${opt.activeClass} animate-pop-in`
@@ -716,9 +720,10 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                   <div className="p-4 rounded-2xl theme-bg-subtle border border-[#5842f5]/30 space-y-3 animate-fade-in">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#5842f5] via-violet-600 to-sky-500 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0">
-                          M
-                        </div>
+                        <MayaMascotAvatar
+                          mood={mayaReview.correction ? 'surprised' : 'happy'}
+                          size="sm"
+                        />
                         <div>
                           <p className="text-xs font-extrabold theme-text-main">
                             Kak Maya · Lagi Kuliah di Oxford

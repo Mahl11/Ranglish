@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Mic, Square, RotateCcw, SkipForward, Check } from 'lucide-react';
 import { recordSpeakingRating } from '../../services/practiceStorage';
+import { playSfx, setMicRecordingPause } from '../../services/soundEngine';
+import VoicePortalOrb3D from '../three/VoicePortalOrb3D';
 
 const RATINGS = [
   {
@@ -55,6 +57,7 @@ export default function SpeakingRecorder({
   const [micError, setMicError] = useState(null);
   const [selectedRating, setSelectedRating] = useState(initialRating || null);
   const [checkedTargets, setCheckedTargets] = useState({});
+  const [activeStream, setActiveStream] = useState(null);
 
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -63,6 +66,7 @@ export default function SpeakingRecorder({
   const audioUrlRef = useRef(null);
 
   const stopTracks = () => {
+    setActiveStream(null);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
         try {
@@ -105,6 +109,7 @@ export default function SpeakingRecorder({
 
     return () => {
       clearTimer();
+      setMicRecordingPause(false);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try {
           mediaRecorderRef.current.stop();
@@ -121,6 +126,8 @@ export default function SpeakingRecorder({
   const stopRecording = () => {
     clearTimer();
     setIsRecording(false);
+    setMicRecordingPause(false);
+    playSfx('micStop');
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
@@ -152,6 +159,7 @@ export default function SpeakingRecorder({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+      setActiveStream(stream);
       chunksRef.current = [];
 
       const mimeType = getSupportedAudioMimeType();
@@ -168,6 +176,7 @@ export default function SpeakingRecorder({
       };
 
       recorder.onstop = () => {
+        setMicRecordingPause(false);
         const blobType = mimeType || recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: blobType });
         if (blob.size > 0) {
@@ -178,7 +187,9 @@ export default function SpeakingRecorder({
         stopTracks();
       };
 
+      setMicRecordingPause(true);
       recorder.start();
+      playSfx('micStart');
       setIsRecording(true);
       setSecondsLeft(duration);
 
@@ -264,19 +275,28 @@ export default function SpeakingRecorder({
 
       {/* Recorder Box */}
       <div className="rounded-2xl border theme-border theme-bg-subtle/50 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[14px] font-extrabold theme-text-main">Rekam latihanmu</p>
-            <p className="text-[11.5px] theme-text-faint font-medium">
-              Audio tetap di perangkat ini (tidak diunggah)
-            </p>
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 w-full sm:w-auto">
+            <VoicePortalOrb3D
+              isRecording={isRecording}
+              stream={activeStream}
+              secondsLeft={secondsLeft}
+            />
+            <div className="min-w-0">
+              <p className="text-[14px] font-extrabold theme-text-main">Rekam latihanmu</p>
+              <p className="text-[11.5px] theme-text-faint font-medium leading-snug">
+                {isRecording
+                  ? 'Portal orb berdenyut mengikuti suara aslimu'
+                  : 'Audio tetap di perangkat ini (tidak diunggah)'}
+              </p>
+            </div>
           </div>
 
           {!isRecording ? (
             <button
               type="button"
               onClick={startRecording}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full font-extrabold text-[13px] bg-rose-600 hover:bg-rose-700 text-white shadow-sm btn-tactile"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full font-extrabold text-[13px] bg-rose-600 hover:bg-rose-700 text-white shadow-sm btn-tactile shrink-0"
             >
               <Mic className="w-4 h-4" />
               <span>{audioUrl ? 'Rekam Ulang' : 'Mulai Rekam'}</span>
@@ -285,7 +305,7 @@ export default function SpeakingRecorder({
             <button
               type="button"
               onClick={stopRecording}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full font-extrabold text-[13px] bg-[#111827] text-white shadow-sm btn-tactile"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full font-extrabold text-[13px] bg-[#111827] text-white shadow-sm btn-tactile shrink-0"
             >
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
               <span>Stop ({secondsLeft}s)</span>

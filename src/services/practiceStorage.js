@@ -124,6 +124,26 @@ const computeNextStreak = (current) => {
 };
 
 /**
+ * Updates daily learning streak safely from Vocab / Flashcard activity (single source of truth)
+ */
+export const touchLearningStreak = () => {
+  const current = getPracticeProgress();
+  const streakUpdate = computeNextStreak(current);
+  if (
+    current.lastActiveDate === streakUpdate.lastActiveDate &&
+    current.streak === streakUpdate.streak
+  ) {
+    return current;
+  }
+  const updated = {
+    ...current,
+    ...streakUpdate,
+  };
+  savePracticeProgress(updated);
+  return updated;
+};
+
+/**
  * Records a completed 5-question quiz attempt and updates daily streak
  */
 export const recordLevelAttempt = (levelId, score, totalQuestions = 5) => {
@@ -164,7 +184,16 @@ export const recordLevelAttempt = (levelId, score, totalQuestions = 5) => {
 
 export const getPrepCompletedCount = (progress = getPracticeProgress()) => {
   const prep = progress?.prep || {};
-  return Object.values(prep).filter((entry) => entry?.completed).length;
+  return Object.entries(prep).filter(
+    ([key, entry]) => !key.startsWith('crit:') && Boolean(entry?.completed)
+  ).length;
+};
+
+export const getCritiqueCompletedCount = (progress = getPracticeProgress()) => {
+  const prep = progress?.prep || {};
+  return Object.entries(prep).filter(
+    ([key, entry]) => key.startsWith('crit:') && Boolean(entry?.completed)
+  ).length;
 };
 
 /**
@@ -187,6 +216,36 @@ export const recordPrepPractice = (statementId, { stance, speakingRating } = {})
         ...cleanPrev,
         stance: stance ?? cleanPrev.stance ?? 'agree',
         speakingRating: speakingRating ?? cleanPrev.speakingRating ?? null,
+        completed: true,
+        updatedAt: new Date().toISOString(),
+      },
+    },
+  };
+
+  savePracticeProgress(updated);
+  return updated;
+};
+
+/**
+ * Records a Critical Review (C-P-C-S) speaking practice under 'crit:' namespace so it syncs cleanly with Supabase
+ */
+export const recordCritiquePractice = (caseId, { tone, speakingRating } = {}) => {
+  const current = getPracticeProgress();
+  const rawKey = String(caseId);
+  const key = rawKey.startsWith('crit:') ? rawKey : `crit:${rawKey}`;
+  const prev = current.prep?.[key] || {};
+  const streakUpdate = computeNextStreak(current);
+
+  const updated = {
+    ...current,
+    ...streakUpdate,
+    prep: {
+      ...(current.prep || {}),
+      [key]: {
+        ...prev,
+        mode: 'cpcs',
+        tone: tone ?? prev.tone ?? 'balanced',
+        speakingRating: speakingRating ?? prev.speakingRating ?? null,
         completed: true,
         updatedAt: new Date().toISOString(),
       },
