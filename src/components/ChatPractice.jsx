@@ -45,7 +45,8 @@ import {
   Pin,
   Mic,
   MicOff,
-  Languages
+  Languages,
+  RefreshCw
 } from 'lucide-react';
 
 const AUTO_TTS_STORAGE_KEY = 'ranglish_chat_autotts_enabled';
@@ -110,6 +111,7 @@ export default function ChatPractice() {
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isCharacterTyping, setIsCharacterTyping] = useState(false);
+  const [retryNotice, setRetryNotice] = useState('');
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const [isAutoTtsEnabled, setIsAutoTtsEnabled] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -549,7 +551,8 @@ export default function ChatPractice() {
     }
   }, [messages, isLoading, isCharacterTyping]);
 
-  const handleSendMessage = async (customText = null) => {
+  const handleSendMessage = async (customText = null, options = {}) => {
+    const { replaceErrorId = null, skipAddUserMsg = false } = options;
     const textToSend = (customText || inputText).trim();
     if (!textToSend || isLoading) return;
 
@@ -557,7 +560,9 @@ export default function ChatPractice() {
       stopMicCapture(false);
     }
     setMicError('');
-    setInputText('');
+    if (!skipAddUserMsg) {
+      setInputText('');
+    }
 
     const nowDate = new Date();
     const dateKey = nowDate.toISOString().slice(0, 10);
@@ -566,45 +571,76 @@ export default function ChatPractice() {
       id: userMessageId,
       sender: 'user',
       text: textToSend,
-      status: 'sent',
+      status: skipAddUserMsg ? 'read' : 'sent',
       dateKey,
       timestamp: nowDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    playChatSound('send', true);
+    const baseMessages = replaceErrorId
+      ? messages.filter((m) => m.id !== replaceErrorId)
+      : messages;
 
-    const updatedMessages = [...messages, userMsg];
+    const updatedMessages = skipAddUserMsg ? baseMessages : [...baseMessages, userMsg];
+
+    if (!skipAddUserMsg) {
+      playChatSound('send', true);
+    }
+
     setMessages(updatedMessages);
     saveChatSession(MAYA_SESSION_KEY, updatedMessages);
     setIsLoading(true);
     setIsCharacterTyping(false);
+    setRetryNotice('');
 
-    const t1 = setTimeout(() => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === userMessageId ? { ...m, status: 'delivered' } : m))
-      );
-    }, 200);
+    if (!skipAddUserMsg) {
+      const t1 = setTimeout(() => {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === userMessageId ? { ...m, status: 'delivered' } : m))
+        );
+      }, 200);
 
-    const t2 = setTimeout(() => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m))
-      );
-      playChatSound('read', true);
-    }, 450);
+      const t2 = setTimeout(() => {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m))
+        );
+        playChatSound('read', true);
+      }, 450);
+
+      pendingTimeoutsRef.current.push(t1, t2);
+    }
 
     const t3 = setTimeout(() => {
       setIsCharacterTyping(true);
-    }, 500);
+    }, skipAddUserMsg ? 120 : 500);
 
-    pendingTimeoutsRef.current.push(t1, t2, t3);
+    pendingTimeoutsRef.current.push(t3);
 
-    const naturalTypingDelayPromise = new Promise((resolve) => setTimeout(resolve, 700));
+    const naturalTypingDelayPromise = new Promise((resolve) =>
+      setTimeout(resolve, skipAddUserMsg ? 250 : 700)
+    );
 
     try {
-      const [responseData] = await Promise.all([
-        sendChatMessage('maya', textToSend, messages, { mode: chatMode }),
+      let [responseData] = await Promise.all([
+        sendChatMessage('maya', textToSend, baseMessages, { mode: chatMode }),
         naturalTypingDelayPromise
       ]);
+
+      // Automatic 1x silent retry if server returned transient fallback error
+      if (
+        responseData?.isFallbackError &&
+        responseData?.errorReason !== 'missing_api_key' &&
+        responseData?.errorReason !== 'auth_error'
+      ) {
+        setIsCharacterTyping(true);
+        setRetryNotice('Menyambung ulang ke Kak Maya...');
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        const retryData = await sendChatMessage('maya', textToSend, baseMessages, {
+          mode: chatMode
+        });
+        if (retryData && typeof retryData.reply === 'string') {
+          responseData = retryData;
+        }
+      }
 
       const rawReply = responseData.reply || getRealisticBusyMessage();
       const cleanReply = formatNaturalChatMessage(rawReply);
@@ -620,6 +656,8 @@ export default function ChatPractice() {
         correction: correctionPayload,
         replyHints,
         isFallbackError: !!responseData.isFallbackError,
+        errorReason: responseData.isFallbackError ? responseData.errorReason || 'provider_busy' : null,
+        failedUserText: responseData.isFallbackError ? textToSend : null,
         dateKey: botNow.toISOString().slice(0, 10),
         timestamp: botNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
@@ -636,7 +674,10 @@ export default function ChatPractice() {
       }
 
       setMessages((prev) => {
-        const withRead = prev.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m));
+        const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
+        const withRead = skipAddUserMsg
+          ? cleaned
+          : cleaned.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m));
         const finalMessages = [...withRead, botMsg];
         saveChatSession(MAYA_SESSION_KEY, finalMessages);
         return finalMessages;
@@ -647,27 +688,30 @@ export default function ChatPractice() {
       }
     } catch (err) {
       console.error('Chat error:', err);
-      const busyText = getRealisticBusyMessage();
       const errNow = new Date();
       const errorMsg = {
         id: `err_${Date.now()}`,
         sender: 'bot',
-        text: busyText,
+        text: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
         correction: null,
         replyHints: [],
         isFallbackError: true,
+        errorReason: 'network_error',
+        failedUserText: textToSend,
         dateKey: errNow.toISOString().slice(0, 10),
         timestamp: errNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages((prev) => {
-        const finalMessages = [...prev, errorMsg];
+        const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
+        const finalMessages = [...cleaned, errorMsg];
         saveChatSession(MAYA_SESSION_KEY, finalMessages);
         return finalMessages;
       });
     } finally {
       setIsLoading(false);
       setIsCharacterTyping(false);
-      if (inputRef.current) {
+      setRetryNotice('');
+      if (inputRef.current && !skipAddUserMsg) {
         inputRef.current.style.height = 'auto';
         setTimeout(() => inputRef.current?.focus(), 100);
       }
@@ -1110,78 +1154,115 @@ export default function ChatPractice() {
                   )}
 
                   {/* Pill-style Micro-Action Row di bawah bubble ala Referensi 1 */}
-                  <div className="flex items-center gap-1.5 pt-0.5 text-[10.5px] theme-text-faint flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleAudioPlay(msg.id, msg.text)}
-                      title="Dengarkan pelafalan"
-                      className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/45 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-[#5842f5]"
-                    >
-                      {playingMessageId === msg.id ? (
-                        <VolumeX className="w-3 h-3 text-rose-500 animate-pulse" />
-                      ) : (
-                        <Volume2 className="w-3 h-3" />
-                      )}
-                      <span>{playingMessageId === msg.id ? 'Stop' : 'Dengar'}</span>
-                    </button>
+                  {msg.isFallbackError ? (
+                    (() => {
+                      const prevUserText =
+                        msg.failedUserText ||
+                        messages
+                          .slice(0, idx)
+                          .reverse()
+                          .find((m) => m.sender === 'user')?.text ||
+                        '';
+                      return (
+                        <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                          {prevUserText && (
+                            <button
+                              type="button"
+                              disabled={isLoading}
+                              onClick={() =>
+                                handleSendMessage(prevUserText, {
+                                  replaceErrorId: msg.id,
+                                  skipAddUserMsg: true
+                                })
+                              }
+                              className="px-3 py-1 rounded-full bg-[#5842f5] hover:bg-[#4338ca] text-white text-[11px] font-extrabold shadow-xs transition-all cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+                              <span>Coba Lagi</span>
+                            </button>
+                          )}
+                          <span className="text-[10.5px] font-semibold text-amber-500">
+                            {msg.errorReason === 'quota_exceeded'
+                              ? 'Kuota AI server penuh sementara'
+                              : 'AI sempat terputus — ketuk Coba Lagi'}
+                          </span>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="flex items-center gap-1.5 pt-0.5 text-[10.5px] theme-text-faint flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleAudioPlay(msg.id, msg.text)}
+                        title="Dengarkan pelafalan"
+                        className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/45 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-[#5842f5]"
+                      >
+                        {playingMessageId === msg.id ? (
+                          <VolumeX className="w-3 h-3 text-rose-500 animate-pulse" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                        <span>{playingMessageId === msg.id ? 'Stop' : 'Dengar'}</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTranslation(msg)}
-                      title="Terjemahkan pesan ini ke Bahasa Indonesia"
-                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
-                        msgTranslation?.visible
-                          ? 'bg-[#5842f5] text-white border-[#5842f5]'
-                          : 'theme-bg-subtle theme-border theme-text-muted hover:border-[#5842f5]/45 hover:text-[#5842f5]'
-                      }`}
-                    >
-                      <Languages className="w-3 h-3" />
-                      <span>ID</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTranslation(msg)}
+                        title="Terjemahkan pesan ini ke Bahasa Indonesia"
+                        className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
+                          msgTranslation?.visible
+                            ? 'bg-[#5842f5] text-white border-[#5842f5]'
+                            : 'theme-bg-subtle theme-border theme-text-muted hover:border-[#5842f5]/45 hover:text-[#5842f5]'
+                        }`}
+                      >
+                        <Languages className="w-3 h-3" />
+                        <span>ID</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerBreakdown(cleanBotText)}
-                      title="Bedah arti kata per kata"
-                      className="px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300"
-                    >
-                      <BookOpen className="w-3 h-3" />
-                      <span>Bedah</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerBreakdown(cleanBotText)}
+                        title="Bedah arti kata per kata"
+                        className="px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-300"
+                      >
+                        <BookOpen className="w-3 h-3" />
+                        <span>Bedah</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(cleanBotText, msg.id)}
-                      title="Salin pesan ini"
-                      className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/40 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold theme-text-muted hover:theme-text-main"
-                    >
-                      {copiedId === msg.id ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-500" />
-                          <span className="text-emerald-600">Disalin</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Salin</span>
-                        </>
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(cleanBotText, msg.id)}
+                        title="Salin pesan ini"
+                        className="px-2.5 py-1 rounded-full theme-bg-subtle border theme-border hover:border-[#5842f5]/40 transition-colors cursor-pointer inline-flex items-center gap-1 font-bold theme-text-muted hover:theme-text-main"
+                      >
+                        {copiedId === msg.id ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-500" />
+                            <span className="text-emerald-600">Disalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Salin</span>
+                          </>
+                        )}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => togglePinMessage(msg.id)}
-                      title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
-                      className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
-                        isPinned
-                          ? 'text-amber-700 bg-amber-500/15 border-amber-500/35'
-                          : 'theme-bg-subtle theme-border theme-text-muted hover:theme-text-main hover:border-[#5842f5]/40'
-                      }`}
-                    >
-                      <Pin className={`w-3 h-3 ${isPinned ? 'fill-amber-500 text-amber-500' : ''}`} />
-                      <span>{isPinned ? 'Disematkan' : 'Pin'}</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => togglePinMessage(msg.id)}
+                        title={isPinned ? 'Lepas sematan pesan ini' : 'Sematkan pesan ini'}
+                        className={`px-2.5 py-1 rounded-full border transition-colors cursor-pointer inline-flex items-center gap-1 font-bold ${
+                          isPinned
+                            ? 'text-amber-700 bg-amber-500/15 border-amber-500/35'
+                            : 'theme-bg-subtle theme-border theme-text-muted hover:theme-text-main hover:border-[#5842f5]/40'
+                        }`}
+                      >
+                        <Pin className={`w-3 h-3 ${isPinned ? 'fill-amber-500 text-amber-500' : ''}`} />
+                        <span>{isPinned ? 'Disematkan' : 'Pin'}</span>
+                      </button>
+                    </div>
+                  )}
 
                   {msg.correction && (
                     <div className="mt-1 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 space-y-1.5 shadow-2xs animate-pop-in w-full">
@@ -1257,7 +1338,7 @@ export default function ChatPractice() {
             <MayaMascotAvatar mood="thinking" size="sm" className="mt-1" />
             <div className="space-y-1">
               <span className="text-[11px] font-bold theme-text-faint pl-0.5">
-                Kak Maya is typing...
+                {retryNotice || 'Kak Maya is typing...'}
               </span>
               <div className="theme-bg-subtle border theme-border py-2.5 px-4 rounded-2xl rounded-tl-xs shadow-2xs flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#5842f5] animate-bounce [animation-delay:-0.3s]" />

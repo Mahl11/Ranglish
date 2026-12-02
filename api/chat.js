@@ -194,12 +194,59 @@ function normalizeChatResponse(parsed, isIndoQuery = false) {
   return parsed;
 }
 
+function extractChatPayload(rawText) {
+  if (typeof rawText !== 'string') return null;
+  let cleaned = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```(?:json)?\s*([\s\S]*?)```/gi, '$1')
+    .replace(/```/g, '')
+    .trim();
+
+  if (!cleaned) return null;
+
+  try {
+    const direct = JSON.parse(cleaned);
+    if (direct && typeof direct.reply === 'string' && direct.reply.trim()) {
+      return direct;
+    }
+  } catch {
+    // Try extracting inner JSON object block below
+  }
+
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const inner = JSON.parse(jsonMatch[0]);
+      if (inner && typeof inner.reply === 'string' && inner.reply.trim()) {
+        return inner;
+      }
+    } catch {
+      // Fallback to plain text reply if model responded naturally without JSON wrapper
+    }
+  }
+
+  const lower = cleaned.toLowerCase();
+  if (
+    cleaned.length >= 2 &&
+    !lower.startsWith('<!doctype') &&
+    !lower.startsWith('<html') &&
+    !cleaned.startsWith('{')
+  ) {
+    return {
+      reply: cleaned,
+      correction: null,
+      reply_hints: []
+    };
+  }
+
+  return null;
+}
+
 async function callGeminiChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
   const models = [
     'gemini-3.5-flash-lite',
     'gemini-flash-lite-latest',
-    'gemini-3.1-flash-lite-preview',
-    'gemini-3-flash-preview'
+    'gemini-3.1-flash-lite-preview'
   ];
 
   const contents = [];
@@ -230,9 +277,11 @@ async function callGeminiChat(systemPrompt, historyMessages, currentMessage, api
     parts: [{ text: currentMessage }]
   });
 
+  let lastErrorReason = 'provider_busy';
+
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     try {
       const response = await fetch(
@@ -258,24 +307,33 @@ async function callGeminiChat(systemPrompt, historyMessages, currentMessage, api
       if (response.ok) {
         const data = await response.json();
         const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (candidateText) {
-          const parsed = JSON.parse(candidateText);
-          if (parsed && typeof parsed.reply === 'string') {
-            return { success: true, model, data: normalizeChatResponse(parsed, isIndoQuery) };
-          }
+        const parsed = extractChatPayload(candidateText);
+        if (parsed && typeof parsed.reply === 'string') {
+          return { success: true, model, data: normalizeChatResponse(parsed, isIndoQuery) };
+        }
+      } else {
+        if (response.status === 401 || response.status === 403) {
+          lastErrorReason = 'auth_error';
+          break;
+        }
+        if (response.status === 429) {
+          lastErrorReason = 'quota_exceeded';
+        } else if (response.status === 503) {
+          lastErrorReason = 'provider_busy';
         }
       }
-    } catch {
+    } catch (err) {
       clearTimeout(timeoutId);
+      if (err?.name === 'AbortError') {
+        lastErrorReason = 'timeout';
+      }
     }
   }
 
-  return { success: false };
+  return { success: false, errorReason: lastErrorReason };
 }
 
-async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
-  if (!apiKey) return { success: false };
-
+function buildOpenAiMessages(systemPrompt, historyMessages, currentMessage) {
   const messages = [{ role: 'system', content: systemPrompt }];
   if (Array.isArray(historyMessages) && historyMessages.length > 0) {
     const cleanCurrent = (currentMessage || '').trim();
@@ -298,33 +356,33 @@ async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage,
     }
   }
   messages.push({ role: 'user', content: currentMessage });
+  return messages;
+}
 
-  const fallbackModels = [
-    'nvidia/nemotron-3-ultra-550b-a55b:free',
-    'google/gemma-4-31b-it:free',
-    'openrouter/free'
-  ];
+async function callGroqChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
+  if (!apiKey || !apiKey.trim()) return { success: false, errorReason: 'missing_api_key' };
 
-  for (const model of fallbackModels) {
+  const messages = buildOpenAiMessages(systemPrompt, historyMessages, currentMessage);
+  const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+  let lastErrorReason = 'provider_busy';
+
+  for (const model of groqModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
 
     try {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         signal: controller.signal,
         headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': 'https://ranglish.vercel.app',
-          'X-Title': 'Ranglish Chat AI',
+          Authorization: `Bearer ${apiKey.trim()}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           model,
           messages,
           temperature: 0.7,
-          max_tokens: 1200,
-          response_format: { type: 'json_object' }
+          max_tokens: 1200
         })
       });
 
@@ -333,43 +391,127 @@ async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage,
       if (response.ok) {
         const json = await response.json();
         const rawContent = json.choices?.[0]?.message?.content;
-        if (rawContent) {
-          const clean = rawContent.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
-          const parsed = JSON.parse(clean);
-          if (parsed && typeof parsed.reply === 'string') {
-            return { success: true, model, data: normalizeChatResponse(parsed, isIndoQuery) };
-          }
+        const parsed = extractChatPayload(rawContent);
+        if (parsed && typeof parsed.reply === 'string') {
+          return { success: true, model, data: normalizeChatResponse(parsed, isIndoQuery) };
+        }
+      } else {
+        if (response.status === 401 || response.status === 403) {
+          lastErrorReason = 'auth_error';
+          break;
+        }
+        if (response.status === 429) {
+          lastErrorReason = 'quota_exceeded';
+          break;
         }
       }
-    } catch {
+    } catch (err) {
       clearTimeout(timeoutId);
+      if (err?.name === 'AbortError') {
+        lastErrorReason = 'timeout';
+      }
     }
   }
 
-  return { success: false };
+  return { success: false, errorReason: lastErrorReason };
 }
 
-const REALISTIC_BUSY_RESPONSES = [
-  "Hold on a sec ya, something quick just popped up — I'll text you right back! 🙏",
-  "Give me a quick minute ya, stepping into a short call. Catch you in a bit! ☕",
-  "Wait a sec, my signal just blinked — try sending that again in a moment ya! 🙌"
-];
+async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
+  if (!apiKey || !apiKey.trim()) return { success: false, errorReason: 'missing_api_key' };
 
-function getRealisticBusyMessage() {
-  return REALISTIC_BUSY_RESPONSES[Math.floor(Math.random() * REALISTIC_BUSY_RESPONSES.length)];
+  const messages = buildOpenAiMessages(systemPrompt, historyMessages, currentMessage);
+  const fallbackModels = [
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'google/gemma-4-31b-it:free',
+    'openrouter/free'
+  ];
+
+  let lastErrorReason = 'provider_busy';
+
+  for (const model of fallbackModels) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
+
+    try {
+      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${apiKey.trim()}`,
+          'HTTP-Referer': 'https://ranglish.vercel.app',
+          'X-Title': 'Ranglish Chat AI',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.7,
+          max_tokens: 1200
+        })
+      });
+
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const json = await response.json();
+        const rawContent = json.choices?.[0]?.message?.content;
+        const parsed = extractChatPayload(rawContent);
+        if (parsed && typeof parsed.reply === 'string') {
+          return { success: true, model, data: normalizeChatResponse(parsed, isIndoQuery) };
+        }
+      } else {
+        if (response.status === 429) {
+          lastErrorReason = 'quota_exceeded';
+          break;
+        }
+        if (response.status === 401 || response.status === 402 || response.status === 403) {
+          lastErrorReason = 'auth_error';
+          break;
+        }
+      }
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err?.name === 'AbortError') {
+        lastErrorReason = 'timeout';
+      }
+    }
+  }
+
+  return { success: false, errorReason: lastErrorReason };
+}
+
+function buildHonestFallbackReply(errorReason) {
+  if (errorReason === 'quota_exceeded') {
+    return 'Oops, kuota AI server lagi penuh nih — klik tombol Coba Lagi sebentar lagi ya! 🙏';
+  }
+  if (errorReason === 'missing_api_key' || errorReason === 'auth_error') {
+    return 'Koneksi ke layanan AI belum siap di server — kabari admin atau coba lagi nanti ya! 🙏';
+  }
+  return 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏';
 }
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }
 
+  if (req.method === 'GET') {
+    return res.status(200).json({
+      ok: true,
+      providers: {
+        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+        openrouter: Boolean(process.env.OPENROUTER_API_KEY?.trim())
+      }
+    });
+  }
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', ['POST', 'OPTIONS']);
+    res.setHeader('Allow', ['GET', 'POST', 'OPTIONS']);
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
@@ -399,18 +541,24 @@ export default async function handler(req, res) {
 
   if (!checkRateLimit(ip)) {
     return res.status(429).json({
-      reply: 'Whoa, slow down dikit dong haha! Wait a few seconds and send it again ya 🙏',
+      reply: 'Whoa, slow down dikit dong haha! Tunggu beberapa detik lalu klik Coba Lagi ya 🙏',
       correction: null,
       reply_hints: [],
-      isRateLimited: true
+      isRateLimited: true,
+      isFallbackError: true,
+      errorReason: 'quota_exceeded',
+      retryable: true
     });
   }
 
   const isIndoQuery = isIndonesianConsultationQuery(cleanMessage);
   const safeMode = ROLEPLAY_MODE_INSTRUCTIONS[mode] ? mode : 'casual';
   const systemPrompt = buildSystemPrompt(safeMode);
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const openrouterKey = process.env.OPENROUTER_API_KEY;
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  const openrouterKey = process.env.OPENROUTER_API_KEY?.trim();
+
+  const errorReasons = [];
 
   if (geminiKey) {
     const geminiRes = await callGeminiChat(systemPrompt, history, cleanMessage, geminiKey, isIndoQuery);
@@ -418,6 +566,16 @@ export default async function handler(req, res) {
       if (isIndoQuery) geminiRes.data.correction = null;
       return res.status(200).json(geminiRes.data);
     }
+    if (geminiRes.errorReason) errorReasons.push(geminiRes.errorReason);
+  }
+
+  if (groqKey) {
+    const groqRes = await callGroqChat(systemPrompt, history, cleanMessage, groqKey, isIndoQuery);
+    if (groqRes.success) {
+      if (isIndoQuery) groqRes.data.correction = null;
+      return res.status(200).json(groqRes.data);
+    }
+    if (groqRes.errorReason) errorReasons.push(groqRes.errorReason);
   }
 
   if (openrouterKey) {
@@ -426,11 +584,22 @@ export default async function handler(req, res) {
       if (isIndoQuery) openrouterRes.data.correction = null;
       return res.status(200).json(openrouterRes.data);
     }
+    if (openrouterRes.errorReason) errorReasons.push(openrouterRes.errorReason);
   }
 
+  const finalErrorReason =
+    !geminiKey && !groqKey && !openrouterKey
+      ? 'missing_api_key'
+      : errorReasons.includes('quota_exceeded')
+      ? 'quota_exceeded'
+      : errorReasons[0] || 'provider_busy';
+
   return res.status(200).json({
-    reply: getRealisticBusyMessage(),
+    reply: buildHonestFallbackReply(finalErrorReason),
     correction: null,
-    isFallbackError: true
+    reply_hints: [],
+    isFallbackError: true,
+    errorReason: finalErrorReason,
+    retryable: finalErrorReason !== 'missing_api_key'
   });
 }

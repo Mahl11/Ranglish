@@ -32,7 +32,6 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
     "gemini-3.5-flash-lite",
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite-preview",
-    "gemini-3-flash-preview",
   ];
   const models =
     preferredModel &&
@@ -44,7 +43,7 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     try {
       const response = await fetch(
@@ -86,6 +85,8 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
             content: candidateText,
           };
         }
+      } else if (response.status === 401 || response.status === 403) {
+        break;
       }
     } catch (err) {
       clearTimeout(timeoutId);
@@ -93,6 +94,49 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
   }
 
   return { success: false };
+}
+
+async function callGroqLookup({ messages, temperature, max_tokens, groqKey }) {
+  if (!groqKey || !groqKey.trim()) return { ok: false };
+  const groqModels = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+
+  for (const groqModel of groqModels) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+    try {
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${groqKey.trim()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: groqModel,
+          messages,
+          temperature: typeof temperature === "number" ? temperature : 0.3,
+          max_tokens: typeof max_tokens === "number" ? max_tokens : 800,
+        }),
+      });
+
+      clearTimeout(timeoutId);
+
+      const data = await response.json().catch(() => null);
+      const content = data?.choices?.[0]?.message?.content;
+      if (response.ok && typeof content === "string" && content.trim().length > 0) {
+        return { ok: true, data };
+      }
+
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        break;
+      }
+    } catch {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  return { ok: false };
 }
 
 async function callOpenRouterCascade({
@@ -122,7 +166,7 @@ async function callOpenRouterCascade({
 
   for (const candidateModel of candidates) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6500);
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
     try {
       const response = await fetch(
@@ -156,6 +200,16 @@ async function callOpenRouterCascade({
 
       lastStatus = response.status || 502;
       lastErrorData = data;
+
+      // Short-circuit immediately on quota/auth failures instead of burning remaining timeout budget
+      if (
+        response.status === 429 ||
+        response.status === 401 ||
+        response.status === 402 ||
+        response.status === 403
+      ) {
+        break;
+      }
     } catch (err) {
       clearTimeout(timeoutId);
       if (err.name === "AbortError") {
@@ -173,21 +227,33 @@ async function callOpenRouterCascade({
 
 /**
  * Cascading Multi-Provider Proxy:
- * 1. Google Gemini Flash (Super fast, Native JSON schema, 100% free)
- * 2. OpenRouter Free Cascade (Fallback backup)
+ * 1. Google Gemini Flash (Tier 1 Primary)
+ * 2. Groq Llama 3.3 (Tier 2 Ultra-Fast Backup if configured)
+ * 3. OpenRouter Free Cascade (Tier 3 Fallback)
  */
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
 
   if (req.method === "OPTIONS") {
     return res.status(204).end();
   }
 
-  // 1. Only allow POST method
+  if (req.method === "GET") {
+    return res.status(200).json({
+      ok: true,
+      providers: {
+        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+        openrouter: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      },
+    });
+  }
+
+  // 1. Only allow POST method for lookup requests
   if (req.method !== "POST") {
-    res.setHeader("Allow", ["POST", "OPTIONS"]);
+    res.setHeader("Allow", ["GET", "POST", "OPTIONS"]);
     return res.status(405).json({ error: "Method Not Allowed" });
   }
 
@@ -227,9 +293,14 @@ export default async function handler(req, res) {
   const userMessage = messages.find((m) => m.role === "user")?.content || "";
 
   const geminiKey = process.env.GEMINI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
   const openrouterKey = process.env.OPENROUTER_API_KEY;
 
-  if ((!geminiKey || !geminiKey.trim()) && (!openrouterKey || !openrouterKey.trim())) {
+  if (
+    (!geminiKey || !geminiKey.trim()) &&
+    (!groqKey || !groqKey.trim()) &&
+    (!openrouterKey || !openrouterKey.trim())
+  ) {
     return res.status(500).json({ error: "Server belum dikonfigurasi API key" });
   }
 
@@ -243,7 +314,7 @@ export default async function handler(req, res) {
     model.includes("/") &&
     (model.endsWith(":free") || model === "openrouter/free");
 
-  // If user explicitly chose an OpenRouter model, try it first, then fall back to Gemini
+  // If user explicitly chose an OpenRouter model, try it first, then fall back to Gemini -> Groq
   if (prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
     const orFirst = await callOpenRouterCascade({
       messages,
@@ -278,11 +349,24 @@ export default async function handler(req, res) {
         });
       }
     } catch (geminiErr) {
-      console.warn("Gemini API attempt failed, falling back to OpenRouter:", geminiErr.message);
+      console.warn("Gemini API attempt failed, falling back:", geminiErr.message);
     }
   }
 
-  // 5. PRIORITY 2: Fallback to OpenRouter Free Cascade
+  // 5. PRIORITY 2: Groq Ultra-Fast Backup (if configured)
+  if (groqKey && groqKey.trim()) {
+    const groqResult = await callGroqLookup({
+      messages,
+      temperature,
+      max_tokens,
+      groqKey,
+    });
+    if (groqResult.ok) {
+      return res.status(200).json(groqResult.data);
+    }
+  }
+
+  // 6. PRIORITY 3: Fallback to OpenRouter Free Cascade
   if (!prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
     const orFallback = await callOpenRouterCascade({
       messages,

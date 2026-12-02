@@ -62,13 +62,17 @@ export function clearChatSession(sessionKey = 'maya') {
 }
 
 /**
- * Sends chat message to /api/chat for unified Kak Maya (95% EN · 5% ID)
+ * Builds clean chat context excluding fallback error bubbles and trailing duplicate user message
  */
-export async function sendChatMessage(characterId = 'maya', message, previousMessages = [], options = {}) {
-  const cleanMsg = (message || '').trim();
+export function buildCleanChatHistory(previousMessages = [], currentMessage = '', maxItems = 8) {
+  const cleanMsg = (currentMessage || '').trim();
+  const base = Array.isArray(previousMessages)
+    ? previousMessages.filter((m) => m && !m.isFallbackError && typeof m.text === 'string' && m.text.trim())
+    : [];
 
-  let historyList = Array.isArray(previousMessages) ? [...previousMessages] : [];
+  let historyList = [...base];
   if (
+    cleanMsg &&
     historyList.length > 0 &&
     historyList[historyList.length - 1]?.sender === 'user' &&
     historyList[historyList.length - 1]?.text?.trim() === cleanMsg
@@ -76,32 +80,78 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
     historyList = historyList.slice(0, -1);
   }
 
-  const history = historyList.slice(-8).map((m) => ({
+  return historyList.slice(-maxItems).map((m) => ({
     role: m.sender === 'user' ? 'user' : 'assistant',
     content: m.text
   }));
+}
 
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      characterId: characterId || 'maya',
-      message,
-      history,
-      mode: options?.mode || 'casual'
-    })
-  });
+/**
+ * Sends chat message to /api/chat for unified Kak Maya (95% EN · 5% ID)
+ */
+export async function sendChatMessage(characterId = 'maya', message, previousMessages = [], options = {}) {
+  const cleanMsg = (message || '').trim();
+  const history = buildCleanChatHistory(previousMessages, cleanMsg, 8);
 
-  const data = await response.json().catch(() => null);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
 
-  if (!response.ok) {
-    if (data && typeof data.reply === 'string') {
-      return data;
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        characterId: characterId || 'maya',
+        message,
+        history,
+        mode: options?.mode || 'casual'
+      })
+    });
+
+    clearTimeout(timeoutId);
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      if (data && typeof data.reply === 'string') {
+        return {
+          ...data,
+          isFallbackError: data.isFallbackError ?? true,
+          retryable: data.retryable ?? true
+        };
+      }
+      return {
+        reply: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
+        correction: null,
+        reply_hints: [],
+        isFallbackError: true,
+        errorReason: response.status === 429 ? 'quota_exceeded' : 'provider_busy',
+        retryable: true
+      };
     }
-    throw new Error(data?.error || `HTTP error ${response.status}`);
-  }
 
-  return data || { reply: getRealisticBusyMessage(), correction: null, isFallbackError: true };
+    return (
+      data || {
+        reply: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
+        correction: null,
+        reply_hints: [],
+        isFallbackError: true,
+        errorReason: 'provider_busy',
+        retryable: true
+      }
+    );
+  } catch (err) {
+    clearTimeout(timeoutId);
+    return {
+      reply: 'Koneksi ke AI sempat terputus sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
+      correction: null,
+      reply_hints: [],
+      isFallbackError: true,
+      errorReason: err?.name === 'AbortError' ? 'timeout' : 'network_error',
+      retryable: true
+    };
+  }
 }
