@@ -42,15 +42,10 @@ export async function searchCloudVocab(word) {
     }
 
     if (data) {
-      // Increment search_count asynchronously
+      // Increment search_count via RPC SECURITY DEFINER (aman untuk non-admin)
       supabase
-        .from('vocab_bank')
-        .update({ 
-          search_count: (data.search_count || 1) + 1,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', data.id)
-        .then(() => {});
+        .rpc('increment_vocab_search_count', { target_word: data.word })
+        .then(() => {}, () => {});
 
       return {
         teks_asli: data.word,
@@ -93,7 +88,7 @@ export async function saveWordToCloud(vocabData) {
 
     const { error } = await supabase
       .from('vocab_bank')
-      .upsert(payload, { onConflict: 'word' });
+      .upsert(payload, { onConflict: 'word', ignoreDuplicates: true });
 
     if (error) {
       console.warn('[Supabase Cloud] Upsert failed:', error.message);
@@ -171,7 +166,7 @@ export async function syncLocalBankToCloud(onProgress = null) {
     const batch = allItems.slice(i, i + BATCH_SIZE);
     const { error } = await supabase
       .from('vocab_bank')
-      .upsert(batch, { onConflict: 'word' });
+      .upsert(batch, { onConflict: 'word', ignoreDuplicates: true });
 
     if (error) {
       throw new Error(`Gagal upload batch: ${error.message}`);

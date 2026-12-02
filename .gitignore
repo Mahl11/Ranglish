@@ -27,3 +27,28 @@ lerna-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# ============================================================
+# Dokumen internal & privat (disimpan di ../RANGLISH_PLAYGROUND)
+# JANGAN PERNAH di-commit ke repository ini
+# ============================================================
+/docs/
+/scripts/
+/SRS.md
+/SDD.md
+/PROJECT_STATUS.md
+/RANGLISH PRD.md
+/AGENTS.md
+*.pdf
+*.docx
+*.xlsx
+*.pptx
+*.drawio
+
+# Secrets tambahan
+.env.*
+!.env.example
+*.pem
+*.key
+*secret*
+test-keys.mjs

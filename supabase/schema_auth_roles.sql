@@ -212,7 +212,10 @@ BEGIN
       ON public.vocab_bank
       FOR INSERT
       TO anon, authenticated
-      WITH CHECK (true);
+      WITH CHECK (
+        length(trim(coalesce(word, ''))) BETWEEN 1 AND 120
+        AND length(trim(coalesce(arti, ''))) BETWEEN 1 AND 1000
+      );
 
     DROP POLICY IF EXISTS "vocab_bank_admin_update" ON public.vocab_bank;
     CREATE POLICY "vocab_bank_admin_update"
@@ -230,6 +233,23 @@ BEGIN
       USING (public.is_admin());
   END IF;
 END $$;
+
+-- RPC aman untuk menambah search_count oleh pengguna non-admin tanpa membuka UPDATE tabel penuh
+CREATE OR REPLACE FUNCTION public.increment_vocab_search_count(target_word text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.vocab_bank
+  SET search_count = COALESCE(search_count, 0) + 1,
+      updated_at = now()
+  WHERE lower(word) = lower(trim(target_word));
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.increment_vocab_search_count(text) TO anon, authenticated;
 
 -- ============================================================================
 -- CARA MENJADIKAN AKUN PERTAMAMU SEBAGAI ADMIN:

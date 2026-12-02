@@ -2,7 +2,7 @@ import { supabase, isSupabaseConfigured } from './supabase.js';
 import { getVocabHistory, replaceVocabHistory } from './storage.js';
 import { getPracticeProgress, replacePracticeProgress } from './practiceStorage.js';
 
-function getWordKey(item) {
+export function getWordKey(item) {
   return String(item?.teks_asli || item?.word || '').trim().toLowerCase();
 }
 
@@ -43,7 +43,7 @@ function mapCloudRowToLocalVocab(row) {
   };
 }
 
-function mergePracticeObjects(localProg, cloudProg) {
+export function mergePracticeObjects(localProg, cloudProg) {
   const mergedLevels = { ...(cloudProg?.levels || {}) };
   for (const [key, localLvl] of Object.entries(localProg?.levels || {})) {
     const cloudLvl = mergedLevels[key];

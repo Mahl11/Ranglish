@@ -45,6 +45,10 @@ function devApiPlugin() {
                   res.setHeader("Content-Type", "application/json");
                   res.end(JSON.stringify(data));
                 },
+                end(body = "") {
+                  res.statusCode = this.statusCode;
+                  res.end(body);
+                },
               };
 
               try {
@@ -102,6 +106,10 @@ function devApiPlugin() {
                   res.setHeader("Content-Type", "application/json");
                   res.end(JSON.stringify(data));
                 },
+                end(body = "") {
+                  res.statusCode = this.statusCode;
+                  res.end(body);
+                },
               };
 
               try {
@@ -146,5 +154,34 @@ export default defineConfig({
     port: 3000,
     open: true,
     allowedHosts: true,
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (
+            normalized.includes("/node_modules/react/") ||
+            normalized.includes("/node_modules/react-dom/")
+          ) {
+            return "vendor-react";
+          }
+          if (normalized.includes("/node_modules/@supabase/")) {
+            return "vendor-supabase";
+          }
+          if (normalized.includes("/node_modules/lucide-react/")) {
+            return "vendor-icons";
+          }
+          if (
+            normalized.includes("/src/data/vocab1000.json") ||
+            normalized.includes("/src/services/instantEngine.js") ||
+            normalized.includes("/src/services/freeTranslator.js") ||
+            normalized.includes("/src/utils/sentenceTranslator.js")
+          ) {
+            return "vocab-engine";
+          }
+        },
+      },
+    },
   },
 });

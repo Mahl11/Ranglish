@@ -8,8 +8,8 @@ import {
   clearCloudVocabHistory,
   pushPracticeProgressToCloud,
 } from '../services/userSync.js';
-import { getVocabHistory } from '../services/storage.js';
-import { getPracticeProgress } from '../services/practiceStorage.js';
+import { getVocabHistory, replaceVocabHistory } from '../services/storage.js';
+import { getPracticeProgress, replacePracticeProgress } from '../services/practiceStorage.js';
 
 const AuthContext = createContext(null);
 
@@ -198,12 +198,30 @@ export function AuthProvider({ children }) {
   };
 
   const signOut = async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
+    if (vocabSyncTimerRef.current) clearTimeout(vocabSyncTimerRef.current);
+    if (practiceSyncTimerRef.current) clearTimeout(practiceSyncTimerRef.current);
+
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+
     setUser(null);
     setProfile(null);
     syncedUserIdRef.current = null;
     setSyncStatus('idle');
+
+    // Bersihkan data pribadi lokal agar tidak bocor ke akun berikutnya di browser yang sama
+    replaceVocabHistory([]);
+    replacePracticeProgress({});
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      try {
+        localStorage.removeItem('ranglish_last_search');
+        localStorage.removeItem('ranglish_chat_sessions_v1');
+        localStorage.removeItem('ranglish_maya_vocab_chat_sessions');
+      } catch {
+        // Ignore storage errors gracefully
+      }
+    }
   };
 
   const refreshSync = async () => {
