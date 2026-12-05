@@ -31,6 +31,8 @@ import {
 } from "../utils/textClassifier";
 import { generateSentencePhonetics } from "../utils/sentenceTranslator";
 import FormattedText from "./FormattedText";
+import MayaCompanionDrawer from "./MayaCompanionDrawer";
+import MayaMascotAvatar from "./MayaMascotAvatar";
 
 const QUICK_SAMPLE_WORDS = ["worth it", "overwhelmed", "figure out", "catch up"];
 const FAB_POS_KEY = "ranglish_quick_vocab_fab_pos";
@@ -49,7 +51,7 @@ function normalizeDisplayWord(raw) {
   return s;
 }
 
-function clampFabPos(x, y, width = 136, height = 48) {
+function clampFabPos(x, y, width = 236, height = 48) {
   if (typeof window === "undefined") return { x, y };
   const maxX = Math.max(12, window.innerWidth - width - 12);
   const maxY = Math.max(12, window.innerHeight - height - 12);
@@ -140,11 +142,16 @@ export default function QuickVocabDrawer({
   activeTab,
   onHistoryUpdated,
   onOpenFullVocab,
+  onNavigateTab,
 }) {
-  const isShortcutTab =
-    activeTab === "latihan" || activeTab === "chat" || activeTab === "speaking";
+  const showCariVocabFab = activeTab !== "vocab" && activeTab !== "admin";
+  const showKakMayaFab = activeTab !== "chat" && activeTab !== "admin";
+  const isShortcutTab = showCariVocabFab || showKakMayaFab;
 
   const [isOpen, setIsOpen] = useState(false);
+  const [isMayaOpen, setIsMayaOpen] = useState(false);
+  const [mayaVocabContext, setMayaVocabContext] = useState(null);
+  const [isEnrichingExamples, setIsEnrichingExamples] = useState(false);
   const [inputText, setInputText] = useState("");
   const [searchedWord, setSearchedWord] = useState("");
   const [result, setResult] = useState(null);
@@ -366,21 +373,39 @@ export default function QuickVocabDrawer({
       const data = sanitizeResultPayload(unwrap);
 
       if (data && data.displayContent && data.savedContent) {
-        saveVocabItem(data.savedContent, clean);
+        const canonicalSong = String(
+          data.savedContent.teks_asli || data.savedContent.word || clean
+        ).trim();
+        saveVocabItem(data.savedContent, canonicalSong);
         setResult(data.displayContent);
       } else if (!data || !data.arti) {
         const fallback = sanitizeResultPayload(getInstantAnalysis(clean));
+        const canonicalFallback = String(
+          fallback.englishTerm ||
+            fallback.correctedWord ||
+            fallback.kata_terkoreksi ||
+            fallback.teks_asli ||
+            clean
+        ).trim();
         const itemToSave = {
           ...fallback,
-          teks_asli: fallback.teks_asli || clean,
+          teks_asli: canonicalFallback,
         };
-        saveVocabItem(itemToSave, clean);
+        saveVocabItem(itemToSave, canonicalFallback);
         setResult(itemToSave);
       } else {
-        const itemToSave = { ...data, teks_asli: data.teks_asli || clean };
-        saveVocabItem(itemToSave, clean);
+        const canonicalTerm = String(
+          data.englishTerm ||
+            data.correctedWord ||
+            data.kata_terkoreksi ||
+            data.teks_asli ||
+            data.word ||
+            clean
+        ).trim();
+        const itemToSave = { ...data, teks_asli: canonicalTerm };
+        saveVocabItem(itemToSave, canonicalTerm);
         if (data.isNewlyLearned) {
-          registerNewLearnedWord(itemToSave.teks_asli, itemToSave);
+          registerNewLearnedWord(canonicalTerm, itemToSave);
         }
         setResult(itemToSave);
       }
@@ -511,6 +536,7 @@ export default function QuickVocabDrawer({
     const rect = fabRef.current.getBoundingClientRect();
     dragRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       originX: rect.left,
@@ -519,11 +545,6 @@ export default function QuickVocabDrawer({
       height: rect.height,
       moved: false,
     };
-    try {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    } catch {
-      // ignore pointer capture fallback
-    }
   };
 
   const handleFabPointerMove = (e) => {
@@ -533,6 +554,11 @@ export default function QuickVocabDrawer({
     if (!dragRef.current.moved && Math.hypot(dx, dy) > 6) {
       dragRef.current.moved = true;
       setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture?.(dragRef.current.pointerId);
+      } catch {
+        // ignore pointer capture fallback
+      }
     }
     if (dragRef.current.moved) {
       const next = clampFabPos(
@@ -575,12 +601,42 @@ export default function QuickVocabDrawer({
     dragRef.current.active = false;
   };
 
-  const handleFabClick = () => {
+  const handleLazyEnrichExamples = async () => {
+    if (!result || isEnrichingExamples || !activeWordText) return;
+    setIsEnrichingExamples(true);
+    try {
+      const raw = await lookupVocabulary(activeWordText, {
+        skipLocalDict: true,
+        bypassCloud: true,
+      });
+      const unwrap = raw?.data || raw;
+      const aiData = sanitizeResultPayload(unwrap);
+      if (aiData && Array.isArray(aiData.penggunaan) && aiData.penggunaan.length > 0) {
+        const merged = {
+          ...result,
+          arti: aiData.arti || result.arti,
+          cara_baca: aiData.cara_baca || result.cara_baca,
+          penggunaan: aiData.penggunaan,
+          catatan: aiData.catatan || result.catatan,
+          teks_asli: activeWordText,
+        };
+        saveVocabItem(merged, activeWordText);
+        setResult(merged);
+        onHistoryUpdated?.();
+      }
+    } catch (err) {
+      console.warn("QuickVocab lazy enrich failed:", err);
+    } finally {
+      setIsEnrichingExamples(false);
+    }
+  };
+
+  const handleFabClick = (onSelectAction) => {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       return;
     }
-    setIsOpen(true);
+    onSelectAction?.();
   };
 
   const handleWinPointerDown = (e) => {
@@ -896,7 +952,7 @@ export default function QuickVocabDrawer({
 
                   {/* Contoh Penggunaan (1 contoh utama biar ringkas & cepat dibaca) */}
                   {Array.isArray(result.penggunaan) &&
-                    result.penggunaan.length > 0 && (() => {
+                    result.penggunaan.length > 0 ? (() => {
                       const validExamples = result.penggunaan
                         .map((ex, idx) => ({ parsed: parseQuickExample(ex), idx }))
                         .filter((item) => Boolean(item.parsed.en));
@@ -968,7 +1024,24 @@ export default function QuickVocabDrawer({
                           })}
                         </div>
                       );
-                    })()}
+                    })() : (
+                      <div className="p-2.5 rounded-xl theme-bg-subtle border theme-border flex items-center justify-between gap-2">
+                        <span className="text-[11px] theme-text-muted leading-snug">
+                          Belum ada contoh kalimat.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleLazyEnrichExamples}
+                          disabled={isEnrichingExamples}
+                          className="px-2.5 py-1 rounded-lg bg-[#5842f5] text-white text-[10.5px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          <Sparkles
+                            className={`w-3 h-3 ${isEnrichingExamples ? "animate-spin" : ""}`}
+                          />
+                          <span>{isEnrichingExamples ? "Membuat..." : "Contoh AI"}</span>
+                        </button>
+                      </div>
+                    )}
 
                   {/* Catatan / Nuansa */}
                   {result.catatan && (
@@ -980,21 +1053,39 @@ export default function QuickVocabDrawer({
                     </div>
                   )}
 
-                  {/* Open in full Vocab tab */}
-                  {onOpenFullVocab && (
+                  {/* Action footer: Tanya Kak Maya cara pakai & Buka Tab Vocab */}
+                  <div className="space-y-1.5 pt-0.5">
                     <button
                       type="button"
                       onClick={() => {
-                        const selected = result;
-                        closeDrawer();
-                        onOpenFullVocab(selected);
+                        setMayaVocabContext({
+                          ...result,
+                          kata_asli: activeWordText,
+                          teks_asli: activeWordText,
+                        });
+                        setIsMayaOpen(true);
                       }}
-                      className="w-full py-2 px-3 rounded-xl theme-bg-subtle hover:bg-[#5842f5]/10 border theme-border hover:border-[#5842f5]/40 text-[11.5px] font-extrabold text-[#5842f5] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500/15 to-orange-500/15 hover:from-amber-500/25 hover:to-orange-500/25 border border-amber-500/35 text-[11.5px] font-extrabold text-amber-700 dark:text-amber-300 flex items-center justify-center gap-2 transition cursor-pointer"
                     >
-                      <span>Buka lengkap di tab Vocab</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <MayaMascotAvatar size="xs" mood="smile" />
+                      <span>Tanya Kak Maya cara pakai & ngomong</span>
                     </button>
-                  )}
+
+                    {onOpenFullVocab && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const selected = result;
+                          closeDrawer();
+                          onOpenFullVocab(selected);
+                        }}
+                        className="w-full py-2 px-3 rounded-xl theme-bg-subtle hover:bg-[#5842f5]/10 border theme-border hover:border-[#5842f5]/40 text-[11.5px] font-extrabold text-[#5842f5] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <span>Buka lengkap di tab Vocab</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1059,35 +1150,73 @@ export default function QuickVocabDrawer({
   return (
     <>
       {!isOpen && (
-        <button
+        <div
           ref={fabRef}
-          type="button"
           onPointerDown={handleFabPointerDown}
           onPointerMove={handleFabPointerMove}
           onPointerUp={handleFabPointerUp}
           onPointerCancel={handleFabPointerUp}
-          onClick={handleFabClick}
           style={
             fabPos
               ? { left: `${fabPos.x}px`, top: `${fabPos.y}px` }
               : undefined
           }
-          title="Klik untuk Cari Vocab (Ctrl+K) • Geser untuk pindah posisi"
-          aria-label="Cari Vocab Cepat"
-          className={`${fabPos ? "fixed z-40" : fabPositionClass} h-12 sm:h-11 px-3 sm:px-3.5 rounded-full bg-gradient-to-tr from-[#5842f5] via-indigo-600 to-sky-500 text-white shadow-xl shadow-indigo-500/30 flex items-center gap-1.5 touch-none select-none cursor-grab active:cursor-grabbing ${
-            isDragging
-              ? "scale-105 shadow-2xl ring-4 ring-[#5842f5]/35"
-              : "hover:scale-105 active:scale-95 transition-transform duration-200"
+          className={`${fabPos ? "fixed z-40" : fabPositionClass} flex items-center gap-1.5 p-1 rounded-full bg-slate-950/15 dark:bg-slate-900/60 backdrop-blur-md border border-white/20 shadow-xl touch-none select-none cursor-grab active:cursor-grabbing ${
+            isDragging ? "scale-105 ring-4 ring-[#5842f5]/30" : ""
           }`}
         >
-          <GripVertical className="w-3.5 h-3.5 opacity-75 shrink-0 -ml-1" />
-          <BookOpen className="w-5 h-5 sm:w-4 sm:h-4 shrink-0" />
-          <span className="hidden sm:inline text-xs font-extrabold tracking-tight">
-            Cari Vocab
-          </span>
-        </button>
+          <GripVertical
+            className="w-3.5 h-3.5 text-white/80 dark:text-slate-300 shrink-0 ml-1 pointer-events-none"
+            aria-hidden="true"
+          />
+
+          {showCariVocabFab && (
+            <button
+              type="button"
+              onClick={() => handleFabClick(() => setIsOpen(true))}
+              title="Cari Vocab perkata (Ctrl+K) • Geser dock untuk pindah posisi"
+              aria-label="Cari Vocab Cepat"
+              className="h-10 sm:h-9 px-3 rounded-full bg-gradient-to-tr from-[#5842f5] via-indigo-600 to-sky-500 text-white shadow-md shadow-indigo-500/30 flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span className="text-[11.5px] font-extrabold tracking-tight whitespace-nowrap">
+                Cari Vocab
+              </span>
+            </button>
+          )}
+
+          {showKakMayaFab && (
+            <button
+              type="button"
+              onClick={() =>
+                handleFabClick(() => {
+                  setMayaVocabContext(
+                    result
+                      ? { ...result, kata_asli: activeWordText, teks_asli: activeWordText }
+                      : null
+                  );
+                  setIsMayaOpen(true);
+                })
+              }
+              title="Tanya Kak Maya tata cara pakai & pelafalan • Geser dock untuk pindah posisi"
+              aria-label="Buka Kak Maya Mengambang"
+              className="h-10 sm:h-9 px-3 rounded-full bg-gradient-to-tr from-orange-500 via-amber-500 to-rose-500 text-white shadow-md shadow-orange-500/30 flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer"
+            >
+              <MayaMascotAvatar size="xs" mood="smile" />
+              <span className="text-[11.5px] font-extrabold tracking-tight whitespace-nowrap">
+                Kak Maya
+              </span>
+            </button>
+          )}
+        </div>
       )}
       {drawerContent}
+      <MayaCompanionDrawer
+        isOpen={isMayaOpen}
+        onClose={() => setIsMayaOpen(false)}
+        vocabItem={mayaVocabContext}
+        onNavigateTab={onNavigateTab}
+      />
     </>
   );
 }

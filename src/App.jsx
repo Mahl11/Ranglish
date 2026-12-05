@@ -167,11 +167,12 @@ export default function App() {
         </div>
       </main>
 
-      {/* Floating Quick Vocab Search Drawer (on Latihan, Speaking, Kak Maya tabs) */}
+      {/* Floating Quick Vocab & Kak Maya Companion Dock */}
       <QuickVocabDrawer
         activeTab={activeTab}
         onHistoryUpdated={refreshHistoryCount}
         onOpenFullVocab={handleSelectVocabFromHistory}
+        onNavigateTab={setActiveTab}
       />
 
       {/* Mobile Bottom Navigation (visible only on mobile) */}
