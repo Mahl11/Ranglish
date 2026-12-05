@@ -156,6 +156,7 @@ export default function ChatPractice() {
   const micBaseTextRef = useRef('');
   const pendingTimeoutsRef = useRef([]);
   const autoTtsRef = useRef(isAutoTtsEnabled);
+  const forceScrollRef = useRef(false);
 
   useEffect(() => {
     autoTtsRef.current = isAutoTtsEnabled;
@@ -488,7 +489,7 @@ export default function ChatPractice() {
 
   const handleSaveToBankKata = async (betterWay, userText, roast, context) => {
     if (!betterWay) return;
-    const cleanWord = betterWay.trim();
+    const cleanWord = betterWay.trim().toLowerCase();
     const vocabPayload = {
       teks_asli: cleanWord,
       word: cleanWord,
@@ -538,14 +539,15 @@ export default function ChatPractice() {
     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
   };
 
-  // Smart auto-scroll
+  // Auto-scroll smoothly when user sends or Kak Maya replies
   useEffect(() => {
     if (!messagesContainerRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = messagesContainerRef.current;
     const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
 
-    if (distanceFromBottom < 120) {
-      scrollToBottom(true);
+    if (forceScrollRef.current || distanceFromBottom < 200) {
+      forceScrollRef.current = false;
+      requestAnimationFrame(() => scrollToBottom(true));
     } else {
       setHasNewUnreadBelow(true);
     }
@@ -586,6 +588,7 @@ export default function ChatPractice() {
       playChatSound('send', true);
     }
 
+    forceScrollRef.current = true;
     setMessages(updatedMessages);
     saveChatSession(MAYA_SESSION_KEY, updatedMessages);
     setIsLoading(true);
@@ -610,6 +613,7 @@ export default function ChatPractice() {
     }
 
     const t3 = setTimeout(() => {
+      forceScrollRef.current = true;
       setIsCharacterTyping(true);
     }, skipAddUserMsg ? 120 : 500);
 
@@ -631,6 +635,7 @@ export default function ChatPractice() {
         responseData?.errorReason !== 'missing_api_key' &&
         responseData?.errorReason !== 'auth_error'
       ) {
+        forceScrollRef.current = true;
         setIsCharacterTyping(true);
         setRetryNotice('Menyambung ulang ke Kak Maya...');
         await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -673,6 +678,7 @@ export default function ChatPractice() {
         setActiveCorrection(null);
       }
 
+      forceScrollRef.current = true;
       setMessages((prev) => {
         const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
         const withRead = skipAddUserMsg
@@ -701,6 +707,7 @@ export default function ChatPractice() {
         dateKey: errNow.toISOString().slice(0, 10),
         timestamp: errNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
+      forceScrollRef.current = true;
       setMessages((prev) => {
         const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
         const finalMessages = [...cleaned, errorMsg];

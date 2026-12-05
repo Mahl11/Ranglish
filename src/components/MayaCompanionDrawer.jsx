@@ -64,6 +64,7 @@ export default function MayaCompanionDrawer({
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const chatContainerRef = useRef(null);
+  const lastInitialPromptRef = useRef("");
 
   const wordKey = (
     vocabItem?.kata_asli ||
@@ -72,12 +73,15 @@ export default function MayaCompanionDrawer({
     vocabItem?.kata ||
     ""
   ).trim();
+  const hasFocusWord = Boolean(wordKey);
+  const sessionKey = hasFocusWord ? wordKey.toLowerCase() : "__general__";
 
   // Close on Escape & prevent background body scroll
   useEffect(() => {
     if (!isOpen) {
       stopSpeech();
       setActiveSpeechId(null);
+      lastInitialPromptRef.current = "";
       return;
     }
 
@@ -98,24 +102,26 @@ export default function MayaCompanionDrawer({
     };
   }, [isOpen, onClose]);
 
-  // Load chat session for current word key
+  // Load chat session for current word key (or __general__ when no focus word)
   useEffect(() => {
-    if (!isOpen || !wordKey) return;
+    if (!isOpen) return;
 
     try {
       const rawSessions = localStorage.getItem(MAYA_VOCAB_CHAT_KEY);
       const allSessions = rawSessions ? JSON.parse(rawSessions) : {};
-      const savedList = allSessions[wordKey.toLowerCase()];
+      const savedList = allSessions[sessionKey];
 
       if (Array.isArray(savedList) && savedList.length > 0) {
         setMessages(savedList);
       } else {
-        // Generate friendly greeting from Maya with the word context
         const artiSnippet = vocabItem?.arti ? ` yang artinya "${vocabItem.arti}"` : "";
+        const greetingText = hasFocusWord
+          ? `Halo! Kak Maya di sini 🎓. Mau bedah lebih dalam kata "${wordKey}"${artiSnippet}? Mau tahu contoh pemakaiannya di kampus atau obrolan sehari-hari, bedanya sama kata serupa, atau mau tes bikin kalimat bareng? Cus pilih topik cepat di bawah atau langsung ketik pertanyaanmu ya!`
+          : `Halo! Kak Maya di sini 🎓. Bingung cara pakai suatu kata, kapan pas diucapin, atau cara ngomongnya biar kedengeran natural? Tanya aja langsung di bawah atau pilih topik cepat ya!`;
         const defaultGreeting = {
           id: `greet_${Date.now()}`,
           sender: "maya",
-          text: `Halo! Kak Maya di sini 🎓. Mau bedah lebih dalam kata "${wordKey}"${artiSnippet}? Mau tahu contoh pemakaiannya di kampus atau obrolan sehari-hari, bedanya sama kata serupa, atau mau tes bikin kalimat bareng? Cus pilih topik cepat di bawah atau langsung ketik pertanyaanmu ya!`,
+          text: greetingText,
           timestamp: new Date().toISOString(),
           status: "read",
         };
@@ -124,32 +130,42 @@ export default function MayaCompanionDrawer({
     } catch (e) {
       console.warn("Error loading Maya vocab chat session:", e);
     }
-  }, [isOpen, wordKey]);
+  }, [isOpen, sessionKey]);
 
   // Save session when messages change
   const saveCurrentSession = (updated) => {
-    if (!wordKey) return;
     try {
       const rawSessions = localStorage.getItem(MAYA_VOCAB_CHAT_KEY);
       const allSessions = rawSessions ? JSON.parse(rawSessions) : {};
-      allSessions[wordKey.toLowerCase()] = updated;
+      allSessions[sessionKey] = updated;
       localStorage.setItem(MAYA_VOCAB_CHAT_KEY, JSON.stringify(allSessions));
     } catch (e) {
       console.warn("Error saving Maya vocab chat session:", e);
     }
   };
 
-  // Scroll to bottom on new messages
+  // Scroll to bottom smoothly when new messages arrive or typing starts
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
+    if (!isOpen) return;
+    const rafId = requestAnimationFrame(() => {
+      const container = chatContainerRef.current;
+      if (container) {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [messages, isTyping, isOpen]);
 
   // Handle external initial prompt if provided when drawer opens
   useEffect(() => {
-    if (isOpen && initialPrompt && initialPrompt.trim()) {
-      handleSendMessage(initialPrompt.trim());
+    const cleanPrompt = String(initialPrompt || "").trim();
+    if (isOpen && cleanPrompt && lastInitialPromptRef.current !== cleanPrompt) {
+      lastInitialPromptRef.current = cleanPrompt;
+      handleSendMessage(cleanPrompt);
     }
   }, [isOpen, initialPrompt]);
 
@@ -174,13 +190,15 @@ export default function MayaCompanionDrawer({
   };
 
   const handleClearHistory = () => {
-    if (!wordKey) return;
     stopSpeech();
     setActiveSpeechId(null);
+    const resetText = hasFocusWord
+      ? `Obrolan kita soal "${wordKey}" udah di-refresh nih. Mau bahas topik apa lagi bareng Kak Maya?`
+      : `Obrolan cepat kita udah di-refresh nih. Mau tanya cara pakai kata atau ngomong apa bareng Kak Maya?`;
     const resetGreeting = {
       id: `greet_${Date.now()}`,
       sender: "maya",
-      text: `Obrolan kita soal "${wordKey}" udah di-refresh nih. Mau bahas topik apa lagi bareng Kak Maya?`,
+      text: resetText,
       timestamp: new Date().toISOString(),
       status: "read",
     };
@@ -234,8 +252,10 @@ export default function MayaCompanionDrawer({
     playSound("send", soundEnabled);
     setIsTyping(true);
 
-    // Prepare context instruction for Maya so she knows the current vocab item
-    const vocabContextInfo = `[Konteks Kata: "${wordKey}", Arti: "${vocabItem?.arti || '-'}", Contoh: "${vocabItem?.penggunaan || '-'}"]\n${cleanText}`;
+    // Prepare context instruction for Maya so she knows the current vocab item (or general usage consultation mode)
+    const vocabContextInfo = hasFocusWord
+      ? `[Konteks Kata: "${wordKey}", Arti: "${vocabItem?.arti || '-'}", Contoh: "${vocabItem?.penggunaan || '-'}"]\n${cleanText}`
+      : `[Mode Konsultasi Cepat: User bertanya soal tata cara penggunaan kata/frasa dan pelafalan biar natural]\n${cleanText}`;
 
     try {
       // Use previous messages for conversation history
@@ -268,7 +288,9 @@ export default function MayaCompanionDrawer({
       const fallbackMsg = {
         id: `maya_err_${Date.now()}`,
         sender: "maya",
-        text: `Duh, server lagi padat nih. Tapi inti kata "${wordKey}" ini asik banget kok. Coba tanyakan lagi ya!`,
+        text: hasFocusWord
+          ? `Duh, server lagi padat nih. Tapi inti kata "${wordKey}" ini asik banget kok. Coba tanyakan lagi ya!`
+          : `Duh, server lagi padat nih. Coba kirim ulang pertanyaanmu sebentar lagi ya!`,
         timestamp: new Date().toISOString(),
         status: "read",
       };
@@ -284,12 +306,16 @@ export default function MayaCompanionDrawer({
   const handleOpenMainMayaChat = () => {
     stopSpeech();
     onClose();
-    const promptText = `Hey Kak Maya! I just learned "${wordKey}". Can we chat and practice using it naturally?`;
+    const promptText = hasFocusWord
+      ? `Hey Kak Maya! I just learned "${wordKey}". Can we chat and practice using it naturally?`
+      : "";
     if (typeof onNavigateTab === "function") {
-      try {
-        localStorage.setItem("ranglish_target_prompt", promptText);
-      } catch (e) {
-        console.warn("Storage error for Kak Maya chat bridge:", e);
+      if (promptText) {
+        try {
+          localStorage.setItem("ranglish_target_prompt", promptText);
+        } catch (e) {
+          console.warn("Storage error for Kak Maya chat bridge:", e);
+        }
       }
       onNavigateTab("chat");
     } else {
@@ -306,11 +332,34 @@ export default function MayaCompanionDrawer({
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  // Contextual prompt chips adapted to current word
-  const isPhrase = wordKey.includes(" ");
+  // Contextual prompt chips adapted to current word (or general helper chips)
+  const isPhrase = hasFocusWord && wordKey.includes(" ");
   const isSong = vocabItem?.classification?.type === "song" || !!vocabItem?.detectedSong;
 
-  const quickChips = isSong
+  const quickChips = !hasFocusWord
+    ? [
+        {
+          label: "Beda Formal vs Santai",
+          icon: <GraduationCap className="w-3 h-3 text-indigo-500" />,
+          prompt: "Kak Maya, kasih tips praktis dong gimana cara milih kata bahasa Inggris biar pas antara suasana santai sama formal di kampus atau kerja!",
+        },
+        {
+          label: "Cara Pengucapan Natural",
+          icon: <Volume2 className="w-3 h-3 text-sky-500" />,
+          prompt: "Kak Maya, ajarin trik cara ngomong bahasa Inggris biar intonasi dan pelafalannya kedengeran natural, nggak kaku kayak baca buku!",
+        },
+        {
+          label: "Koreksi Kalimat Gue",
+          icon: <BookOpen className="w-3 h-3 text-emerald-500" />,
+          prompt: "Kak Maya, nanti aku tulis satu kalimat bahasa Inggris ya, tolong cek apakah pemilihan katanya pas dan kasih versi paling naturalnya!",
+        },
+        {
+          label: "Buka Chat Penuh",
+          icon: <Flame className="w-3 h-3 text-orange-500" />,
+          action: "main_chat",
+        },
+      ]
+    : isSong
     ? [
         {
           label: "Makna Emosi Lirik",
@@ -413,7 +462,11 @@ export default function MayaCompanionDrawer({
                 </div>
                 <p className="text-[11.5px] theme-text-muted truncate flex items-center gap-1.5 font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>Lagi kuliah di Oxford • Teman Bedah Vocab</span>
+                  <span>
+                    {hasFocusWord
+                      ? "Lagi kuliah di Oxford • Teman Bedah Vocab"
+                      : "Lagi kuliah di Oxford • Tata Pakai & Ngomong"}
+                  </span>
                 </p>
               </div>
             </div>
@@ -441,7 +494,7 @@ export default function MayaCompanionDrawer({
                 type="button"
                 onClick={handleClearHistory}
                 className="p-2 rounded-xl border theme-border theme-bg-subtle hover:theme-bg-card theme-text-muted hover:text-amber-600 transition"
-                title="Reset obrolan kata ini"
+                title={hasFocusWord ? "Reset obrolan kata ini" : "Reset obrolan cepat"}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -461,12 +514,12 @@ export default function MayaCompanionDrawer({
           <div className="px-4 py-2 border-b theme-border-subtle bg-slate-500/5 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 min-w-0 truncate">
               <span className="text-[11px] font-bold theme-text-muted uppercase tracking-wider shrink-0">
-                Fokus Kata:
+                {hasFocusWord ? "Fokus Kata:" : "Mode:"}
               </span>
               <span className="font-extrabold text-[#5842f5] dark:text-[#a5b4fc] truncate bg-[#5842f5]/10 px-2 py-0.5 rounded-md border border-[#5842f5]/20">
-                {wordKey}
+                {hasFocusWord ? wordKey : "Cara Pakai & Pelafalan"}
               </span>
-              {vocabItem?.arti && (
+              {hasFocusWord && vocabItem?.arti && (
                 <span className="theme-text-muted truncate hidden sm:inline text-[11.5px]">
                   — {vocabItem.arti}
                 </span>
@@ -646,7 +699,11 @@ export default function MayaCompanionDrawer({
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder={`Tanya Kak Maya soal "${wordKey}"...`}
+                  placeholder={
+                    hasFocusWord
+                      ? `Tanya Kak Maya soal "${wordKey}"...`
+                      : "Tanya Kak Maya cara pakai kata atau ngomong..."
+                  }
                   disabled={isTyping}
                   className="w-full pl-3.5 pr-3 py-2.5 rounded-xl border theme-border theme-bg-subtle theme-text-main text-xs sm:text-sm focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition placeholder:theme-text-muted/60 disabled:opacity-50"
                 />
