@@ -29,7 +29,9 @@ import {
   toggleFavoriteWord,
   recordVocabReviewResult,
   getVocabProgressStats,
+  getVocabHistory,
 } from '../src/services/storage.js';
+import { generateDynamicRantauNote } from '../src/utils/rantauInsightGenerator.js';
 import {
   BGM_TRACKS,
   DEFAULT_AUDIO_SETTINGS,
@@ -348,5 +350,61 @@ test('Latihan: saveActiveQuizSession mempertahankan soal ke-3 & jawaban saat pin
     assert.equal(getActiveQuizSession(), null);
   } finally {
     globalThis.sessionStorage = originalSessionStorage;
+  }
+});
+
+test('Vocab Typo Canonicalization & Non-cliché Notes: atually -> actually dan catatan bebas template klise', () => {
+  const payload = JSON.stringify({
+    word: 'atually',
+    kata_terkoreksi: 'actually',
+    arti: 'sebenarnya',
+    cara_baca: 'ak-cu-e-li',
+    penggunaan: ['Actually, I need more time. (Sebenarnya aku butuh waktu lebih.)'],
+    catatan: 'Dipakai untuk meluruskan info dengan sopan.',
+  });
+  const parsed = extractCleanResponse(payload, 'atually');
+  assert.equal(parsed.word, 'actually');
+  assert.equal(parsed.teks_asli, 'actually');
+  assert.equal(parsed.originalQuery, 'atually');
+
+  const note = generateDynamicRantauNote('actually', 'sebenarnya', 'casual_chill', 1);
+  assert.equal(note.includes('Frasa ringkas berdaya guna tinggi'), false);
+  assert.equal(note.includes('Frasa ekspresif yang siap pakai'), false);
+
+  const originalStorage = globalThis.localStorage;
+  const originalWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = globalThis;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+
+  try {
+    store.set(
+      'ranglish_vocab_history',
+      JSON.stringify([
+        {
+          id: 'legacy_1',
+          teks_asli: 'atually',
+          word: 'atually',
+          kata_terkoreksi: 'actually',
+          isTypoCorrected: true,
+          arti: 'sebenarnya',
+          catatan: 'Frasa ringkas berdaya guna tinggi buat memperkaya kosakata.',
+        },
+      ])
+    );
+
+    const history = getVocabHistory();
+    assert.equal(history.length, 1);
+    assert.equal(history[0].teks_asli, 'actually');
+    assert.equal(history[0].word, 'actually');
+    assert.equal(history[0].catatan, '');
+  } finally {
+    globalThis.localStorage = originalStorage;
+    globalThis.window = originalWindow;
   }
 });

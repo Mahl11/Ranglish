@@ -73,7 +73,7 @@ export async function saveWordToCloud(vocabData) {
     const rawWord = vocabData.teks_asli || vocabData.word;
     if (!rawWord || !vocabData.arti) return false;
 
-    const word = String(rawWord).trim();
+    const word = String(rawWord).trim().toLowerCase();
     const classification = classifyText(word);
 
     const payload = {
@@ -120,8 +120,8 @@ export async function syncLocalBankToCloud(onProgress = null) {
   Object.keys(learnedBank).forEach((key) => {
     const item = learnedBank[key];
     if (item && item.arti) {
-      const cleanKey = key.trim();
-      combinedMap.set(cleanKey.toLowerCase(), {
+      const cleanKey = key.trim().toLowerCase();
+      combinedMap.set(cleanKey, {
         word: cleanKey,
         arti: item.arti,
         cara_baca: item.cara_baca || cleanKey,
@@ -136,8 +136,8 @@ export async function syncLocalBankToCloud(onProgress = null) {
   localHistory.forEach((item) => {
     const rawWord = item.teks_asli || item.word;
     if (rawWord && item.arti) {
-      const cleanWord = String(rawWord).trim();
-      const lowerKey = cleanWord.toLowerCase();
+      const cleanWord = String(rawWord).trim().toLowerCase();
+      const lowerKey = cleanWord;
       const existing = combinedMap.get(lowerKey);
 
       combinedMap.set(lowerKey, {

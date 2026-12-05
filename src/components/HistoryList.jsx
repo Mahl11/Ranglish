@@ -357,7 +357,7 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                 key={item.id}
                 style={{ '--stagger': Math.min(idx, 8) }}
                 onClick={() => setSelectedVocab(item)}
-                className="stagger-item card-interactive group theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 cursor-pointer relative theme-card-shadow active:scale-[0.99]"
+                className="stagger-item card-interactive group w-full overflow-hidden theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 cursor-pointer relative theme-card-shadow active:scale-[0.99]"
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
@@ -421,8 +421,8 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                 </div>
 
                 {/* Timestamp & Catatan snippet */}
-                <div className="mt-3 pt-2.5 border-t theme-border-subtle flex items-center justify-between text-[11px] theme-text-faint">
-                  <span className="flex items-center gap-1.5 font-medium">
+                <div className="mt-3 pt-2.5 border-t theme-border-subtle flex items-center justify-between gap-2 text-[11px] theme-text-faint min-w-0">
+                  <span className="flex items-center gap-1.5 font-medium shrink-0">
                     <Calendar className="w-3.5 h-3.5 theme-text-faint shrink-0" />
                     <span>
                       {new Date(item.timestamp).toLocaleDateString('id-ID', {
@@ -435,11 +435,11 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                     </span>
                   </span>
                   {item.catatan ? (
-                    <span className="truncate max-w-[240px] theme-text-muted italic">
+                    <span className="truncate min-w-0 max-w-[55%] sm:max-w-[260px] theme-text-muted italic text-right">
                       "{item.catatan.substring(0, 45)}..."
                     </span>
                   ) : (
-                    <span className="theme-text-faint opacity-80 group-hover:text-[#5842f5] font-semibold transition flex items-center gap-1">
+                    <span className="theme-text-faint opacity-80 group-hover:text-[#5842f5] font-semibold transition flex items-center gap-1 shrink-0">
                       <span>Klik untuk detail lengkap</span>
                       <ArrowRight className="w-3.5 h-3.5 stroke-[2.75] inline-block group-hover:translate-x-0.5 transition-transform" />
                     </span>

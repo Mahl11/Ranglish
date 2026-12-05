@@ -554,7 +554,11 @@ export function extractCleanResponse(rawContent, text, options = {}) {
         const isIndoToEn =
           (parsed.input_language === "id" || Boolean(options?.isIndoInput)) &&
           Boolean(englishTerm);
-        const validationTarget = isIndoToEn ? englishTerm : text;
+        const normalizedTypo =
+          !isIndoToEn && inferredTypo ? inferredTypo.trim().toLowerCase() : null;
+        const validationTarget = isIndoToEn
+          ? englishTerm
+          : normalizedTypo || text;
 
         return {
           ...(isIndoToEn
@@ -565,10 +569,18 @@ export function extractCleanResponse(rawContent, text, options = {}) {
                 word: englishTerm,
                 teks_asli: englishTerm,
               }
+            : normalizedTypo
+            ? {
+                word: normalizedTypo,
+                teks_asli: normalizedTypo,
+                originalQuery: text.trim(),
+                isTypoCorrected: true,
+                correctedWord: normalizedTypo,
+              }
             : {}),
           arti: rawArti,
           cara_baca: sanitizeText(parsed.cara_baca) || validationTarget.toLowerCase(),
-          kata_terkoreksi: isIndoToEn ? null : inferredTypo,
+          kata_terkoreksi: normalizedTypo,
           penggunaan:
             Array.isArray(parsed.penggunaan) && parsed.penggunaan.length > 0
               ? parsed.penggunaan
@@ -773,8 +785,10 @@ export const lookupVocabulary = async (text, options = {}) => {
   const classifiedType = options?.classifiedType || classification.type;
   const isSong = !isIndoInput && classifiedType === "song";
 
-  // 1. Check if it's already in the built-in dictionary (skip for Indonesian ID->EN queries)
-  const instantData = isIndoInput ? null : getInstantAnalysis(clean);
+  // 1. Check if it's already in the built-in dictionary (skip for Indonesian ID->EN or explicit AI refresh)
+  const skipLocalDict = Boolean(options?.skipLocalDict);
+  const bypassCloud = Boolean(options?.bypassCloud);
+  const instantData = isIndoInput || skipLocalDict ? null : getInstantAnalysis(clean);
   const isEcho =
     instantData?.arti &&
     (instantData.arti.toLowerCase().trim() === clean.toLowerCase().trim() ||
@@ -832,7 +846,7 @@ export const lookupVocabulary = async (text, options = {}) => {
   }
 
   // 1.5. Check Supabase Cloud Database (Otak Kedua Kolektif)
-  if (!isIndoInput && isSupabaseConfigured() && wordCount <= 12) {
+  if (!isIndoInput && !bypassCloud && isSupabaseConfigured() && wordCount <= 12) {
     try {
       const cloudData = await searchCloudVocab(clean);
       if (cloudData && cloudData.arti && !isPoisonedFallbackEntry(cloudData)) {
@@ -1019,6 +1033,29 @@ export const lookupVocabulary = async (text, options = {}) => {
 
   const finalClassification = cleanedData?.classification || classification;
 
+  const canonicalWord = String(
+    cleanedData?.englishTerm ||
+      cleanedData?.correctedWord ||
+      cleanedData?.kata_terkoreksi ||
+      clean
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    cleanedData &&
+    canonicalWord &&
+    canonicalWord !== clean.toLowerCase() &&
+    wordCount <= 2
+  ) {
+    cleanedData = {
+      ...cleanedData,
+      word: canonicalWord,
+      teks_asli: canonicalWord,
+      ...(cleanedData.direction !== "id-en" ? { originalQuery: clean } : {}),
+    };
+  }
+
   // Asynchronously save to Supabase Cloud for cross-device collective learning!
   if (
     isSupabaseConfigured() &&
@@ -1027,14 +1064,10 @@ export const lookupVocabulary = async (text, options = {}) => {
     !isPoisonedFallbackEntry(cleanedData) &&
     wordCount <= 12
   ) {
-    const cloudWord =
-      cleanedData.direction === "id-en" && cleanedData.englishTerm
-        ? cleanedData.englishTerm
-        : clean;
     saveWordToCloud({
-      word: cloudWord,
+      word: canonicalWord,
       arti: cleanedData.arti,
-      cara_baca: cleanedData.cara_baca || cloudWord,
+      cara_baca: cleanedData.cara_baca || canonicalWord,
       penggunaan: cleanedData.penggunaan || [],
       catatan: cleanedData.catatan || '',
       category_type: classifiedType || classification.type,

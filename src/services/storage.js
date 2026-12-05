@@ -150,6 +150,8 @@ export const getLearnedVocabBank = () => {
             item.catatan.includes('luwes banget dipake pas lagi nongkrong') ||
             item.catatan.includes('obrolan dua arah jadi lebih hidup') ||
             item.catatan.includes('Kosakata ringkas yang fungsional banget') ||
+            item.catatan.includes('Frasa ringkas berdaya guna tinggi') ||
+            item.catatan.includes('Frasa ekspresif yang siap pakai') ||
             item.catatan.toLowerCase().includes('kosakata otentik bahasa inggris'));
         const hasCoffeeCatchup =
           item?.penggunaan &&
@@ -305,7 +307,9 @@ export const getVocabHistory = () => {
           h.catatan &&
           (h.catatan.includes('Kosakata ringkas yang fungsional banget') ||
             h.catatan.includes('Bikin obrolan dua arah') ||
-            h.catatan.includes('luwes banget dipake pas lagi nongkrong'));
+            h.catatan.includes('luwes banget dipake pas lagi nongkrong') ||
+            h.catatan.includes('Frasa ringkas berdaya guna tinggi') ||
+            h.catatan.includes('Frasa ekspresif yang siap pakai'));
 
         const keyText = (h.word || h.teks_asli || '').trim();
         const isUrlOrInvalid =
@@ -316,7 +320,6 @@ export const getVocabHistory = () => {
         if (
           isUrlOrInvalid ||
           hasBadTemplate ||
-          isGenericFiller ||
           artiStr.toLowerCase().includes('thinking process') ||
           artiStr.toLowerCase().includes('analyze user input')
         ) {
@@ -325,13 +328,25 @@ export const getVocabHistory = () => {
         }
 
         const cleanedArti = stripTemplateContamination(artiStr);
-        if (cleanedArti !== artiStr) {
+        if (cleanedArti !== artiStr || isGenericFiller) {
+          hasChanges = true;
+        }
+
+        const correctedSpelling = String(h.correctedWord || h.kata_terkoreksi || '').trim().toLowerCase();
+        const resolvedTeks =
+          correctedSpelling && h.isTypoCorrected && String(h.teks_asli || '').toLowerCase() !== correctedSpelling
+            ? correctedSpelling
+            : h.teks_asli;
+        if (resolvedTeks !== h.teks_asli) {
           hasChanges = true;
         }
 
         let itemToSave = {
           ...h,
-          arti: cleanedArti
+          teks_asli: resolvedTeks,
+          ...(correctedSpelling && h.isTypoCorrected ? { word: correctedSpelling } : {}),
+          arti: cleanedArti,
+          ...(isGenericFiller ? { catatan: '' } : {}),
         };
 
         // Auto-sanitize any hallucinated song citations

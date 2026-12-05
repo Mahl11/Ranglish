@@ -208,6 +208,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
   const [isBreakdownDrawerOpen, setIsBreakdownDrawerOpen] = useState(false);
   const [isMayaDrawerOpen, setIsMayaDrawerOpen] = useState(false);
   const [mayaInitialPrompt, setMayaInitialPrompt] = useState("");
+  const [isEnrichingExamples, setIsEnrichingExamples] = useState(false);
 
   const handleOpenMayaDrawer = (prompt = "") => {
     setMayaInitialPrompt(prompt);
@@ -393,18 +394,36 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
 
       if (data && data.displayContent && data.savedContent) {
         // 🎵 Dual-payload for song lyrics:
-        saveVocabItem(data.savedContent, cleanTarget);
+        const canonicalSong = String(
+          data.savedContent.teks_asli || data.savedContent.word || cleanTarget
+        ).trim();
+        saveVocabItem(data.savedContent, canonicalSong);
         setResult(data.displayContent);
       } else if (!data || !data.arti) {
         const fallback = sanitizeResultPayload(getInstantAnalysis(cleanTarget, options));
-        const itemToSave = { ...fallback, teks_asli: fallback.teks_asli || cleanTarget };
-        saveVocabItem(itemToSave, cleanTarget);
+        const canonicalFallback = String(
+          fallback.englishTerm ||
+            fallback.correctedWord ||
+            fallback.kata_terkoreksi ||
+            fallback.teks_asli ||
+            cleanTarget
+        ).trim();
+        const itemToSave = { ...fallback, teks_asli: canonicalFallback };
+        saveVocabItem(itemToSave, canonicalFallback);
         setResult(itemToSave);
       } else {
-        const itemToSave = { ...data, teks_asli: data.teks_asli || cleanTarget };
-        saveVocabItem(itemToSave, cleanTarget);
+        const canonicalTerm = String(
+          data.englishTerm ||
+            data.correctedWord ||
+            data.kata_terkoreksi ||
+            data.teks_asli ||
+            data.word ||
+            cleanTarget
+        ).trim();
+        const itemToSave = { ...data, teks_asli: canonicalTerm };
+        saveVocabItem(itemToSave, canonicalTerm);
         if (data.isNewlyLearned) {
-          registerNewLearnedWord(itemToSave.teks_asli, itemToSave);
+          registerNewLearnedWord(canonicalTerm, itemToSave);
           setJustLearned(true);
           setBankStats(getVocabBankStats());
         }
@@ -612,6 +631,55 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       setTimeout(() => {
         setIsRegeneratingExample(false);
       }, 350);
+    }
+  };
+
+  // Lazy-enrich empty contoh penggunaan from AI when cloud/quick entry has no examples
+  const handleLazyEnrichExamples = async () => {
+    if (!result || isEnrichingExamples) return;
+    const activeText = String(
+      result.englishTerm ||
+        result.correctedWord ||
+        result.kata_terkoreksi ||
+        result.teks_asli ||
+        searchedWord ||
+        inputText.trim()
+    ).trim();
+    if (!activeText) return;
+
+    setIsEnrichingExamples(true);
+    try {
+      const raw = await lookupVocabulary(activeText, {
+        skipLocalDict: true,
+        bypassCloud: true,
+      });
+      const unwrap = raw?.data || raw;
+      const aiData = sanitizeResultPayload(unwrap);
+      if (aiData && Array.isArray(aiData.penggunaan) && aiData.penggunaan.length > 0) {
+        const merged = {
+          ...result,
+          arti: aiData.arti || result.arti,
+          cara_baca: aiData.cara_baca || result.cara_baca,
+          penggunaan: aiData.penggunaan,
+          catatan: aiData.catatan || result.catatan,
+          teks_asli: activeText,
+        };
+        saveVocabItem(merged, activeText);
+        setResult(merged);
+        onHistoryUpdated?.();
+      } else {
+        const classification = classifyText(activeText);
+        const generated = regenerateSingleExample(activeText, result, classification.type);
+        if (generated) {
+          const merged = { ...result, penggunaan: [generated], teks_asli: activeText };
+          saveVocabItem(merged, activeText);
+          setResult(merged);
+        }
+      }
+    } catch (err) {
+      console.warn("Lazy enrich examples failed:", err);
+    } finally {
+      setIsEnrichingExamples(false);
     }
   };
 
@@ -1234,7 +1302,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                   </div>
 
                   {/* STRICT SECTION 2: CONTOH PENGGUNAAN (CONTEXT) */}
-                  {result.penggunaan && result.penggunaan.length > 0 && (
+                  {result.penggunaan && result.penggunaan.length > 0 ? (
                     <div className="space-y-3 pt-2 border-t theme-border-subtle">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="text-[11px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1.5">
@@ -1335,6 +1403,33 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                             </div>
                           );
                         })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-2 border-t theme-border-subtle">
+                      <div className="flex items-center justify-between gap-3 flex-wrap p-3.5 rounded-2xl theme-bg-subtle border theme-border">
+                        <div className="space-y-0.5">
+                          <div className="text-[11px] font-extrabold tracking-wider theme-text-muted uppercase flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-amber-500" />
+                            <span>CONTOH SITUASI PENGGUNAAN</span>
+                          </div>
+                          <p className="text-xs theme-text-muted">
+                            Kata ini dari kamus cepat. Klik untuk buatkan contoh kalimat natural pakai AI.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleLazyEnrichExamples}
+                          disabled={isEnrichingExamples}
+                          className="px-3.5 py-2 rounded-xl bg-[#5842f5] hover:bg-[#4338ca] text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition active:scale-95 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Sparkles
+                            className={`w-3.5 h-3.5 ${isEnrichingExamples ? "animate-spin" : ""}`}
+                          />
+                          <span>
+                            {isEnrichingExamples ? "Membuat Contoh..." : "Buatkan Contoh AI"}
+                          </span>
+                        </button>
                       </div>
                     </div>
                   )}

@@ -112,16 +112,18 @@ export function generateDynamicRantauNote(text, cleanTranslation = '', tone = 'c
   }
 
   if (wordCount <= 2) {
+    const cleanText = String(text || '').trim();
+    const meaningPart = cleanTranslation ? ` ("${cleanTranslation}")` : '';
     const shortPhrasesNotes = [
-      `Kosakata ringkas yang to-the-point. Kunci pelafalannya ada di penekanan suku kata pertama agar terdengar natural dan mengalir saat diselipkan dalam obrolan.`,
-      `Pilihan kata yang fungsional dan sering muncul dalam percakapan kasual native speaker. Enak dipakai buat merespons cepat tanpa perlu menyusun kalimat panjang.`,
-      `Frasa ringkas berdaya guna tinggi. Begitu lu terbiasa menggunakannya, alur bahasa Inggris lu bakal terdengar jauh lebih percaya diri dan refleksnya terasa alami.`
+      `Kata/frasa "${cleanText}"${meaningPart} praktis dipakai untuk merespons obrolan sehari-hari dengan singkat. Coba biasakan mengucapkannya utuh dalam satu kalimat pendek biar refleks naturalmu makin terasah.`,
+      `"${cleanText}"${meaningPart} sering muncul di dialog film maupun obrolan kerja/kampus. Perhatikan penekanan suku katanya dan bandingkan di contoh kalimat supaya nggak ketuker konteksnya.`,
     ];
     return pickVariedTemplate('dynamic_rantau_note_short', shortPhrasesNotes);
   }
 
   if (wordCount <= 5) {
-    return `Frasa ekspresif yang siap pakai. Gabungan katanya padat dan langsung kena ke inti pesan tanpa perlu berbelit-belit.`;
+    const cleanText = String(text || '').trim();
+    return `Ungkapan "${cleanText}" enak dipakai langsung di tengah kalimat percakapan tanpa perlu susunan formal yang kaku.`;
   }
 
   // 5. DYNAMIC GENERAL POOL (Multi-angle contextual notes)
