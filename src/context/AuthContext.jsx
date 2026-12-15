@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { supabase, isSupabaseConfigured } from '../services/supabase.js';
+import { supabase, isSupabaseConfigured, initSupabaseRuntime } from '../services/supabase.js';
 import {
   fetchOrCreateProfile,
   mergeAndSyncUserData,
@@ -31,10 +31,10 @@ import {
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const isSupabaseReady = isSupabaseConfigured();
+  const [isSupabaseReady, setIsSupabaseReady] = useState(() => isSupabaseConfigured());
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [isLoadingAuth, setIsLoadingAuth] = useState(() => isSupabaseReady);
+  const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
   const [syncError, setSyncError] = useState(null); // null | 'SCHEMA_MISSING' | 'AUTH_ERROR' | 'NETWORK_ERROR'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -95,41 +95,52 @@ export function AuthProvider({ children }) {
   };
 
   useEffect(() => {
-    if (!isSupabaseReady || !supabase) {
-      setIsLoadingAuth(false);
-      return undefined;
-    }
-
     let isMounted = true;
+    let authSubscription = null;
 
-    supabase.auth
-      .getSession()
-      .then(async ({ data: { session } }) => {
+    const bootAuth = async () => {
+      if (!isSupabaseConfigured() || !supabase) {
+        const hydrated = await initSupabaseRuntime();
+        if (!isMounted) return;
+        if (!hydrated || !supabase) {
+          setIsSupabaseReady(false);
+          setIsLoadingAuth(false);
+          return;
+        }
+        setIsSupabaseReady(true);
+      }
+
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         if (!isMounted) return;
         await hydrateUserSession(session?.user || null);
-      })
-      .catch((err) => {
+      } catch (err) {
         console.warn('[Auth] getSession error:', err);
-      })
-      .finally(() => {
+      } finally {
         if (isMounted) setIsLoadingAuth(false);
-      });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!isMounted) return;
-      if (event === 'PASSWORD_RECOVERY') {
-        setIsRecoveryMode(true);
       }
-      hydrateUserSession(session?.user || null);
-    });
+
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((event, session) => {
+        if (!isMounted) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsRecoveryMode(true);
+        }
+        hydrateUserSession(session?.user || null);
+      });
+      authSubscription = subscription;
+    };
+
+    bootAuth();
 
     return () => {
       isMounted = false;
-      subscription?.unsubscribe();
+      authSubscription?.unsubscribe();
     };
-  }, [isSupabaseReady]);
+  }, []);
 
   // Sinkronisasi otomatis perubahan lokal ke cloud ketika user sudah login
   useEffect(() => {
@@ -238,9 +249,10 @@ export function AuthProvider({ children }) {
   }, [user?.id, isSupabaseReady]);
 
   const signInWithEmail = async (email, password) => {
-    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    const cleanEmail = email.trim().toLowerCase();
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: cleanEmail,
       password,
     });
     if (error) throw error;
@@ -248,12 +260,14 @@ export function AuthProvider({ children }) {
   };
 
   const signUpWithEmail = async ({ email, password, displayName }) => {
-    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
-    const cleanName = (displayName || '').trim() || email.split('@')[0];
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = (displayName || '').trim() || cleanEmail.split('@')[0];
     const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
+      email: cleanEmail,
       password,
       options: {
+        emailRedirectTo: window.location.origin,
         data: {
           display_name: cleanName,
           full_name: cleanName,
@@ -264,8 +278,22 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const resendVerificationEmail = async (email) => {
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    const cleanEmail = email.trim().toLowerCase();
+    const { data, error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: window.location.origin,
+      },
+    });
+    if (error) throw error;
+    return data;
+  };
+
   const signInWithGoogle = async () => {
-    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -277,16 +305,19 @@ export function AuthProvider({ children }) {
   };
 
   const resetPassword = async (email) => {
-    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
-    const { data, error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: window.location.origin,
-    });
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    const { data, error } = await supabase.auth.resetPasswordForEmail(
+      email.trim().toLowerCase(),
+      {
+        redirectTo: window.location.origin,
+      }
+    );
     if (error) throw error;
     return data;
   };
 
   const updatePassword = async (newPassword) => {
-    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
     const { data, error } = await supabase.auth.updateUser({
       password: newPassword,
     });
@@ -366,6 +397,7 @@ export function AuthProvider({ children }) {
     isRecoveryMode,
     signInWithEmail,
     signUpWithEmail,
+    resendVerificationEmail,
     signInWithGoogle,
     resetPassword,
     updatePassword,

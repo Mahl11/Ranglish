@@ -2,26 +2,76 @@ import { createClient } from '@supabase/supabase-js';
 import { getVocabHistory, getLearnedVocabBank } from './storage.js';
 import { classifyText } from '../utils/textClassifier.js';
 
-const supabaseUrl = 
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || 
-  (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL);
+let supabaseUrl =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta.env?.VITE_SUPABASE_URL || import.meta.env?.NEXT_PUBLIC_SUPABASE_URL)) ||
+  (typeof process !== 'undefined' &&
+    (process.env?.VITE_SUPABASE_URL ||
+      process.env?.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env?.SUPABASE_URL)) ||
+  '';
 
-const supabaseAnonKey = 
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || 
-  (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY);
+let supabaseAnonKey =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta.env?.VITE_SUPABASE_ANON_KEY ||
+      import.meta.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY)) ||
+  (typeof process !== 'undefined' &&
+    (process.env?.VITE_SUPABASE_ANON_KEY ||
+      process.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env?.SUPABASE_ANON_KEY)) ||
+  '';
 
 export const isSupabaseConfigured = () => {
   return Boolean(
     supabaseUrl &&
     supabaseAnonKey &&
-    supabaseUrl.startsWith('https://') &&
-    supabaseAnonKey.length > 20
+    String(supabaseUrl).startsWith('https://') &&
+    String(supabaseAnonKey).length > 20
   );
 };
 
-export const supabase = isSupabaseConfigured()
+export let supabase = isSupabaseConfigured()
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
+
+let runtimeConfigPromise = null;
+
+/**
+ * Hydrates Supabase client from serverless runtime /api/config when build-time VITE_SUPABASE_*
+ * env vars were absent (e.g. SUPABASE_URL configured on server runtime or added post-build).
+ */
+export async function initSupabaseRuntime() {
+  if (isSupabaseConfigured() && supabase) return true;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = (async () => {
+      try {
+        const res = await fetch('/api/config', { cache: 'no-store' });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => null);
+        if (
+          data?.configured &&
+          typeof data.supabaseUrl === 'string' &&
+          data.supabaseUrl.startsWith('https://') &&
+          typeof data.supabaseAnonKey === 'string' &&
+          data.supabaseAnonKey.length > 20
+        ) {
+          supabaseUrl = data.supabaseUrl;
+          supabaseAnonKey = data.supabaseAnonKey;
+          supabase = createClient(supabaseUrl, supabaseAnonKey);
+          window.dispatchEvent(new CustomEvent('ranglish_supabase_ready'));
+          return true;
+        }
+      } catch {
+        // Silent fallback to guest mode when backend config endpoint is unavailable
+      }
+      return false;
+    })();
+  }
+
+  return runtimeConfigPromise;
+}
 
 /**
  * Cari kata dari Supabase Cloud (Otak Kedua)

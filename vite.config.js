@@ -137,6 +137,50 @@ function devApiPlugin() {
             return;
           }
         }
+        if (req.url?.startsWith("/api/config")) {
+          try {
+            const env = loadEnv("", process.cwd(), "");
+            process.env.VITE_SUPABASE_URL =
+              process.env.VITE_SUPABASE_URL ||
+              env.VITE_SUPABASE_URL ||
+              env.NEXT_PUBLIC_SUPABASE_URL ||
+              env.SUPABASE_URL ||
+              "";
+            process.env.VITE_SUPABASE_ANON_KEY =
+              process.env.VITE_SUPABASE_ANON_KEY ||
+              env.VITE_SUPABASE_ANON_KEY ||
+              env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+              env.SUPABASE_ANON_KEY ||
+              "";
+            const mockRes = {
+              statusCode: 200,
+              setHeader(k, v) {
+                res.setHeader(k, v);
+              },
+              status(code) {
+                this.statusCode = code;
+                return this;
+              },
+              json(data) {
+                res.statusCode = this.statusCode;
+                res.setHeader("Content-Type", "application/json");
+                res.end(JSON.stringify(data));
+              },
+              end(body = "") {
+                res.statusCode = this.statusCode;
+                res.end(body);
+              },
+            };
+            const { default: configHandler } = await import("./api/config.js");
+            await configHandler(req, mockRes);
+            return;
+          } catch (err) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ configured: false, error: err.message }));
+            return;
+          }
+        }
         if (req.url?.startsWith("/api/tts")) {
           try {
             const { default: ttsHandler } = await import("./api/tts.js");
@@ -158,6 +202,7 @@ function devApiPlugin() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), devApiPlugin()],
+  envPrefix: ["VITE_", "NEXT_PUBLIC_"],
   server: {
     port: 3000,
     open: true,

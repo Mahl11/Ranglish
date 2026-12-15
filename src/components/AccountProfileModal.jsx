@@ -214,8 +214,10 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                   </p>
                   <p className="text-[11.5px] theme-text-muted leading-relaxed">
                     {syncError === 'SCHEMA_MISSING'
-                      ? 'Tabel user_vocab_history, user_practice_progress, atau user_learning_state belum terpasang di Supabase (404). Jalankan file supabase/schema_auth_roles.sql sekali di Supabase SQL Editor agar progresmu tersimpan lintas perangkat.'
-                      : 'Koneksi ke Supabase terganggu sementara. Datamu tetap aman tersimpan di browser ini dan bisa disinkron ulang kapan saja.'}
+                      ? isAdmin
+                        ? 'Tabel user_vocab_history, user_practice_progress, atau user_learning_state belum terpasang di Supabase (404). Jalankan file supabase/schema_auth_roles.sql sekali di Supabase SQL Editor agar progresmu tersimpan lintas perangkat.'
+                        : 'Sinkronisasi cloud akun belum diaktifkan sepenuhnya oleh pengelola. Datamu tetap aman tersimpan di browser ini dan dapat disinkron ulang nanti.'
+                      : 'Koneksi ke server akun terganggu sementara. Datamu tetap aman tersimpan di browser ini dan bisa disinkron ulang kapan saja.'}
                   </p>
                 </div>
               </div>

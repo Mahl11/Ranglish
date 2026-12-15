@@ -69,10 +69,15 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
     const handleUpdate = () => {
       loadHistory();
     };
+    const handleCloudReady = () => {
+      fetchCloudCount();
+    };
 
     window.addEventListener("ranglish_history_changed", handleUpdate);
+    window.addEventListener("ranglish_supabase_ready", handleCloudReady);
     return () => {
       window.removeEventListener("ranglish_history_changed", handleUpdate);
+      window.removeEventListener("ranglish_supabase_ready", handleCloudReady);
       stopSpeech();
     };
   }, []);
