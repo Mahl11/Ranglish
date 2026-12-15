@@ -28,6 +28,12 @@ import {
 const LOCAL_ACCOUNTS_KEY = 'ranglish_local_accounts_v1';
 const LOCAL_ACTIVE_SESSION_KEY = 'ranglish_local_active_session_v1';
 const USER_VAULT_PREFIX = 'ranglish_user_vault_v1_';
+export const PRIMARY_DEVELOPER_EMAIL = 'mahli@ranglish.com';
+
+export function resolveAccountRole(email = '') {
+  const clean = String(email || '').trim().toLowerCase();
+  return clean === PRIMARY_DEVELOPER_EMAIL ? 'developer' : 'user';
+}
 
 function readJsonStorage(key, fallback) {
   if (typeof localStorage === 'undefined') return fallback;
@@ -220,6 +226,7 @@ export function listLocalAccounts() {
 
 function toPublicLocalSession(account) {
   if (!account) return null;
+  const resolvedRole = resolveAccountRole(account.email);
   return {
     user: {
       id: account.id,
@@ -231,7 +238,7 @@ function toPublicLocalSession(account) {
       id: account.id,
       email: account.email,
       display_name: account.displayName,
-      role: 'user',
+      role: resolvedRole,
     },
   };
 }
@@ -263,6 +270,7 @@ export async function registerLocalAccount({ email, password, displayName }) {
     id: `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     email: cleanEmail,
     displayName: cleanName,
+    role: resolveAccountRole(cleanEmail),
     salt,
     passwordHash,
     createdAt: new Date().toISOString(),

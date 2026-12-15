@@ -469,13 +469,13 @@ export function AuthProvider({ children }) {
 
   const authMode = isSupabaseReady ? 'cloud' : 'local';
   const role =
-    profile?.role === 'developer'
+    profile?.role === 'developer' ||
+    profile?.role === 'admin' ||
+    String(user?.email || '').trim().toLowerCase() === 'mahli@ranglish.com'
       ? 'developer'
-      : profile?.role === 'admin'
-      ? 'admin'
       : 'user';
   const isDeveloper = Boolean(user && role === 'developer');
-  const isAdmin = Boolean(user && (role === 'admin' || role === 'developer'));
+  const isAdmin = isDeveloper;
   const isAuthenticated = Boolean(user);
 
   useEffect(() => {
@@ -483,7 +483,7 @@ export function AuthProvider({ children }) {
   }, [user, role]);
 
   const setDevModelOverride = (modelId) => {
-    if (!isAdmin) return AUTO_MODEL_ID;
+    if (!isDeveloper) return AUTO_MODEL_ID;
     const saved = persistDevModelOverride(modelId);
     setDevModelOverrideState(saved);
     return saved;
@@ -504,7 +504,7 @@ export function AuthProvider({ children }) {
     syncError,
     lastSyncedAt,
     isRecoveryMode,
-    devModelOverride: isAdmin ? devModelOverride : AUTO_MODEL_ID,
+    devModelOverride: isDeveloper ? devModelOverride : AUTO_MODEL_ID,
     setDevModelOverride,
     signInWithEmail,
     signUpWithEmail,

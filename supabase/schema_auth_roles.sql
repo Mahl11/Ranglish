@@ -1,45 +1,31 @@
 -- ============================================================================
--- RANGLISH: Skema Autentikasi 2 Role (Admin & Pelajar) + Sinkronisasi Cloud
+-- RANGLISH: Skema Autentikasi 2 Role (Developer & Pelajar) + Sinkronisasi Cloud
 -- Jalankan script ini di Supabase Dashboard -> SQL Editor -> New Query
 -- Bersifat idempoten (aman dijalankan ulang jika perlu).
 -- ============================================================================
 
--- 1. TABEL PROFILES (Role: 'user' = Pelajar, 'admin' = Admin, 'developer' = Developer)
+-- 1. TABEL PROFILES (Role: 'user' = Pelajar, 'developer' = Developer)
 CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   email text,
   display_name text,
-  role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin', 'developer')),
+  role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'developer')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Pastikan constraint role pada tabel yang sudah ada ikut mendukung role 'developer'
+-- Migrasi role lama ('admin' -> 'developer') & pastikan constraint hanya 2 role ('user', 'developer')
 DO $$
 BEGIN
+  UPDATE public.profiles SET role = 'developer' WHERE role = 'admin';
   ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
   ALTER TABLE public.profiles
-    ADD CONSTRAINT profiles_role_check CHECK (role IN ('user', 'admin', 'developer'));
+    ADD CONSTRAINT profiles_role_check CHECK (role IN ('user', 'developer'));
 EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
 
--- Helper SECURITY DEFINER agar policy RLS bisa cek role admin/developer tanpa rekursi
-CREATE OR REPLACE FUNCTION public.is_admin()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.profiles
-    WHERE id = auth.uid()
-      AND role IN ('admin', 'developer')
-  );
-$$;
-
+-- Helper SECURITY DEFINER untuk cek role developer tanpa rekursi RLS
 CREATE OR REPLACE FUNCTION public.is_developer()
 RETURNS boolean
 LANGUAGE sql
@@ -53,6 +39,17 @@ AS $$
     WHERE id = auth.uid()
       AND role = 'developer'
   );
+$$;
+
+-- Alias kompatibilitas untuk policy lama
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT public.is_developer();
 $$;
 
 -- Trigger otomatis membuat baris profil saat user baru mendaftar (Email / Google)

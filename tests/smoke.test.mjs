@@ -707,6 +707,7 @@ test('Local Multi-User Accounts: isolasi penuh data per user & ekspor-impor back
       displayName: 'Alya',
     });
     assert.equal(sessA.profile.display_name, 'Alya');
+    assert.equal(sessA.profile.role, 'user');
     saveVocabItem({ teks_asli: 'resilient', arti: 'tangguh' });
     toggleFavoriteWord('resilient');
     const backupA = exportLearningBundle({ email: 'alya@ranglish.test', displayName: 'Alya' });
@@ -715,6 +716,15 @@ test('Local Multi-User Accounts: isolasi penuh data per user & ekspor-impor back
     signOutLocalAccount();
     assert.equal(getActiveLocalAccountSession(), null);
     assert.equal(getVocabHistory().length, 0);
+
+    // Akun mahli@ranglish.com otomatis berstatus developer (sole developer)
+    const devSess = await registerLocalAccount({
+      email: 'mahli@ranglish.com',
+      password: 'devpassword123',
+      displayName: 'mahli',
+    });
+    assert.equal(devSess.profile.role, 'developer');
+    signOutLocalAccount();
 
     await registerLocalAccount({
       email: 'bima@ranglish.test',

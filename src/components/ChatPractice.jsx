@@ -118,7 +118,7 @@ function MessageStatusTicks({ status = 'read' }) {
 }
 
 export default function ChatPractice() {
-  const { isAdmin, devModelOverride } = useAuth();
+  const { isDeveloper, devModelOverride } = useAuth();
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -668,7 +668,7 @@ export default function ChatPractice() {
     );
 
     try {
-      const chatOpts = { mode: chatMode, model: isAdmin ? devModelOverride : 'auto' };
+      const chatOpts = { mode: chatMode, model: isDeveloper ? devModelOverride : 'auto' };
       let [responseData] = await Promise.all([
         sendChatMessage('maya', textToSend, baseMessages, chatOpts),
         naturalTypingDelayPromise
@@ -1184,7 +1184,7 @@ export default function ChatPractice() {
                   <div className="flex items-center gap-2 text-[11px] font-bold theme-text-faint pl-0.5 flex-wrap">
                     <span className="theme-text-main font-semibold">{maya.displayName}</span>
                     <span>{msg.timestamp}</span>
-                    {isAdmin && msg.meta && (
+                    {isDeveloper && msg.meta && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25 text-[9.5px] font-mono font-bold">
                         {msg.meta.scopeBlocked
                           ? `0-token Guard · ${msg.meta.latencyMs ?? 0}ms`

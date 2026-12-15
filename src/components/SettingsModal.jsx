@@ -451,7 +451,7 @@ function PointerPreviewSandbox({ pointerSettings, reducedMotion }) {
 }
 
 export default function SettingsModal({ isOpen, onClose }) {
-  const { isAdmin } = useAuth();
+  const { isDeveloper } = useAuth();
   const [selectedTheme, setSelectedTheme] = useState(() => getAppTheme());
 
   const [pointerSettings, setPointerSettings] = useState(DEFAULT_POINTER_EFFECTS);
@@ -682,10 +682,10 @@ export default function SettingsModal({ isOpen, onClose }) {
                   Tidak perlu mengatur model manual—pencarian kamus, speaking, dan Kak Maya selalu mencari jalur paling responsif.
                 </p>
 
-                {isAdmin && (
+                {isDeveloper && (
                   <details className="pt-1.5 border-t theme-border-subtle">
                     <summary className="text-[11px] font-bold text-[#5842f5] cursor-pointer select-none">
-                      Rantai Prioritas Server (Admin)
+                      Rantai Prioritas Server (Developer)
                     </summary>
                     <ol className="mt-1.5 space-y-1 text-[10.5px] theme-text-muted list-decimal pl-4">
                       {DEFAULT_MODELS.map((m) => (

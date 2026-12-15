@@ -86,7 +86,6 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
     profile,
     authMode,
     isDeveloper,
-    isAdmin,
     isAuthenticated,
     syncStatus,
     syncError,
@@ -216,12 +215,10 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                   className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                     isDeveloper
                       ? 'bg-gradient-to-r from-cyan-500 to-[#5842f5] text-white'
-                      : isAdmin
-                      ? 'bg-[#5842f5] text-white'
                       : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                   }`}
                 >
-                  {isDeveloper ? 'Developer' : isAdmin ? 'Admin' : 'Pelajar'}
+                  {isDeveloper ? 'Developer' : 'Pelajar'}
                 </span>
               </div>
               <p className="text-xs theme-text-muted truncate">{user?.email}</p>
@@ -261,7 +258,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                 Menyinkronkan riwayat belajar dengan cloud...
               </p>
             </div>
-          ) : syncStatus === 'error' && isAdmin ? (
+          ) : syncStatus === 'error' && isDeveloper ? (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 space-y-2">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
@@ -518,7 +515,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
 
           {/* Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            {isAdmin ? (
+            {isDeveloper ? (
               <button
                 type="button"
                 onClick={() => {
@@ -528,7 +525,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#5842f5]/15 text-[#5842f5] dark:text-[#a5b4fc] text-xs font-extrabold cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{isDeveloper ? 'Dev Console' : 'Dashboard Admin'}</span>
+                <span>Dev Console</span>
               </button>
             ) : (
               <span className="text-[11px] theme-text-faint">

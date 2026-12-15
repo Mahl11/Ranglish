@@ -60,7 +60,7 @@ export default function Sidebar({
   onOpenAuth,
   onOpenProfile,
 }) {
-  const { user, profile, authMode, isDeveloper, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
+  const { user, profile, authMode, isDeveloper, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
@@ -138,15 +138,15 @@ export default function Sidebar({
       disabled: false,
       badge: null
     },
-    ...(isAdmin
+    ...(isDeveloper
       ? [
           {
             id: 'admin',
-            label: isDeveloper ? 'Dev Console' : 'Admin',
-            icon: isDeveloper ? Code2 : ShieldCheck,
+            label: 'Dev Console',
+            icon: Code2,
             count: null,
             disabled: false,
-            badge: isDeveloper ? 'Dev' : 'Panel',
+            badge: 'Dev',
           },
         ]
       : []),
@@ -266,18 +266,16 @@ export default function Sidebar({
                     className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold shrink-0 ${
                       isDeveloper
                         ? 'bg-gradient-to-r from-cyan-500 to-[#5842f5] text-white'
-                        : isAdmin
-                        ? 'bg-[#5842f5] text-white'
                         : 'bg-emerald-500/15 text-emerald-600'
                     }`}
                   >
-                    {isDeveloper ? 'Dev' : isAdmin ? 'Admin' : 'Pelajar'}
+                    {isDeveloper ? 'Dev' : 'Pelajar'}
                   </span>
                 </div>
                 <p className="text-[10px] theme-text-muted flex items-center gap-1">
                   <Cloud
                     className={`w-2.5 h-2.5 ${
-                      syncStatus === 'error' && isAdmin && syncError === 'SCHEMA_MISSING'
+                      syncStatus === 'error' && isDeveloper && syncError === 'SCHEMA_MISSING'
                         ? 'text-amber-500'
                         : 'text-[#5842f5]'
                     }`}
@@ -288,7 +286,7 @@ export default function Sidebar({
                       : syncStatus === 'syncing'
                       ? 'Sinkron...'
                       : syncStatus === 'error'
-                      ? isAdmin && syncError === 'SCHEMA_MISSING'
+                      ? isDeveloper && syncError === 'SCHEMA_MISSING'
                         ? 'Setup DB'
                         : 'Tersimpan'
                       : 'Jejak & Sync'}

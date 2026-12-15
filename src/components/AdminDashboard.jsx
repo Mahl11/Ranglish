@@ -30,8 +30,8 @@ import {
 } from '../services/userSync';
 
 export default function AdminDashboard() {
-  const { isDeveloper, isAdmin, user, devModelOverride, setDevModelOverride } = useAuth();
-  const [subTab, setSubTab] = useState(() => (isDeveloper ? 'dev' : 'vocab')); // 'dev' | 'vocab' | 'users'
+  const { isDeveloper, authMode, user, devModelOverride, setDevModelOverride } = useAuth();
+  const [subTab, setSubTab] = useState('dev'); // 'dev' | 'vocab' | 'users'
   const [overview, setOverview] = useState({
     totalUsers: 0,
     totalVocabBank: 0,
@@ -90,6 +90,13 @@ export default function AdminDashboard() {
   };
 
   const loadAllAdminData = async (searchQuery = vocabSearch) => {
+    if (authMode !== 'cloud') {
+      setOverview({ totalUsers: 0, totalVocabBank: 0, totalActiveLearners: 0 });
+      setVocabList([]);
+      setUsersList([]);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setActionMsg(null);
     setEditingId(null);
@@ -105,7 +112,7 @@ export default function AdminDashboard() {
     } catch (err) {
       setActionMsg({
         type: 'error',
-        text: err?.message || 'Gagal memuat data admin dari Supabase.',
+        text: err?.message || 'Gagal memuat data Developer dari Supabase.',
       });
     } finally {
       setIsLoading(false);
@@ -113,19 +120,19 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
-    if (isAdmin) {
+    if (isDeveloper) {
       loadAllAdminData('');
       checkProviderHealth();
     }
-  }, [isAdmin]);
+  }, [isDeveloper, authMode]);
 
-  if (!isAdmin) {
+  if (!isDeveloper) {
     return (
       <div className="theme-bg-card border theme-border rounded-3xl p-8 text-center max-w-md mx-auto my-8 space-y-2">
         <ShieldCheck className="w-8 h-8 text-rose-500 mx-auto" />
         <h2 className="font-extrabold text-lg theme-text-main">Akses Terbatas</h2>
         <p className="text-xs theme-text-muted">
-          Halaman ini hanya tersedia untuk akun Developer atau Admin.
+          Halaman ini hanya tersedia untuk akun Developer.
         </p>
       </div>
     );
@@ -196,9 +203,9 @@ export default function AdminDashboard() {
   };
 
   const handleChangeUserRole = async (targetUser, nextRole) => {
-    if (!nextRole || targetUser.role === nextRole) return;
-    const roleLabel =
-      nextRole === 'developer' ? 'Developer' : nextRole === 'admin' ? 'Admin' : 'Pelajar';
+    const cleanNext = nextRole === 'developer' ? 'developer' : 'user';
+    if (targetUser.role === cleanNext) return;
+    const roleLabel = cleanNext === 'developer' ? 'Developer' : 'Pelajar';
     if (
       !window.confirm(
         `Ubah role ${targetUser.display_name || targetUser.email} menjadi ${roleLabel}?`
@@ -207,7 +214,7 @@ export default function AdminDashboard() {
       return;
     }
     try {
-      const updated = await updateAdminUserRole(targetUser.id, nextRole);
+      const updated = await updateAdminUserRole(targetUser.id, cleanNext);
       setUsersList((prev) => prev.map((u) => (u.id === targetUser.id ? updated : u)));
       setActionMsg({
         type: 'success',
@@ -223,23 +230,15 @@ export default function AdminDashboard() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <div
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider mb-1.5 ${
-              isDeveloper
-                ? 'bg-cyan-500/12 text-cyan-600 dark:text-cyan-400'
-                : 'bg-[#5842f5]/12 text-[#5842f5]'
-            }`}
-          >
-            {isDeveloper ? <Code2 className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-            <span>{isDeveloper ? 'Panel Khusus · Developer' : 'Panel Pengelola · Admin'}</span>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
+            <Code2 className="w-3.5 h-3.5" />
+            <span>Panel Khusus · Developer</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold theme-text-main tracking-tight">
-            {isDeveloper ? 'Developer & AI Console' : 'Dashboard Admin'}
+            Developer &amp; AI Console
           </h1>
           <p className="text-xs sm:text-sm theme-text-muted font-medium mt-0.5">
-            {isDeveloper
-              ? 'Pantau kesehatan AI provider, uji guardrail, atur pin model testing, serta kurasi kamus & role.'
-              : 'Kurasi kamus global, pantau aktivitas belajar, dan atur role pengguna.'}
+            Pantau kesehatan AI provider, uji guardrail, atur pin model testing, serta kurasi kamus &amp; akun.
           </p>
         </div>
 
@@ -675,6 +674,10 @@ export default function AdminDashboard() {
               <Loader2 className="w-4 h-4 animate-spin text-[#5842f5]" />
               <span>Memuat daftar pengguna...</span>
             </div>
+          ) : authMode !== 'cloud' ? (
+            <p className="py-8 text-center text-xs theme-text-muted">
+              Mode Perangkat aktif — manajemen pengguna Supabase otomatis tersedia setelah konfigurasi Supabase diaktifkan.
+            </p>
           ) : usersList.length === 0 ? (
             <p className="py-8 text-center text-xs theme-text-muted">
               Belum ada akun terdaftar di tabel profiles.
@@ -682,12 +685,8 @@ export default function AdminDashboard() {
           ) : (
             usersList.map((u) => {
               const isSelf = u.id === user?.id;
-              const userRole =
-                u.role === 'developer'
-                  ? 'developer'
-                  : u.role === 'admin'
-                  ? 'admin'
-                  : 'user';
+              const isUserDev = u.role === 'developer' || u.role === 'admin';
+              const userRole = isUserDev ? 'developer' : 'user';
               const initial = (u.display_name || u.email || 'U').charAt(0).toUpperCase();
 
               return (
@@ -706,18 +705,12 @@ export default function AdminDashboard() {
                         </p>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            userRole === 'developer'
+                            isUserDev
                               ? 'bg-gradient-to-r from-cyan-500 to-[#5842f5] text-white'
-                              : userRole === 'admin'
-                              ? 'bg-[#5842f5] text-white'
                               : 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/25'
                           }`}
                         >
-                          {userRole === 'developer'
-                            ? 'Developer'
-                            : userRole === 'admin'
-                            ? 'Admin'
-                            : 'Pelajar'}
+                          {isUserDev ? 'Developer' : 'Pelajar'}
                         </span>
                         {isSelf && (
                           <span className="text-[10px] font-bold theme-text-faint">(Kamu)</span>
@@ -727,17 +720,14 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  <select
-                    aria-label={`Ubah role untuk ${u.email || u.display_name}`}
+                  <button
+                    type="button"
                     disabled={isSelf}
-                    value={userRole}
-                    onChange={(e) => handleChangeUserRole(u, e.target.value)}
+                    onClick={() => handleChangeUserRole(u, isUserDev ? 'user' : 'developer')}
                     className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold theme-bg-card border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    <option value="user">Pelajar</option>
-                    <option value="admin">Admin</option>
-                    <option value="developer">Developer</option>
-                  </select>
+                    {isUserDev ? 'Ubah ke Pelajar' : 'Jadikan Developer'}
+                  </button>
                 </div>
               );
             })
