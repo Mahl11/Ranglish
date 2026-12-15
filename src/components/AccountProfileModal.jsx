@@ -85,6 +85,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
     user,
     profile,
     authMode,
+    isDeveloper,
     isAdmin,
     isAuthenticated,
     syncStatus,
@@ -213,12 +214,14 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                 </h2>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    isAdmin
+                    isDeveloper
+                      ? 'bg-gradient-to-r from-cyan-500 to-[#5842f5] text-white'
+                      : isAdmin
                       ? 'bg-[#5842f5] text-white'
                       : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                   }`}
                 >
-                  {isAdmin ? 'Admin' : 'Pelajar'}
+                  {isDeveloper ? 'Developer' : isAdmin ? 'Admin' : 'Pelajar'}
                 </span>
               </div>
               <p className="text-xs theme-text-muted truncate">{user?.email}</p>
@@ -525,7 +528,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#5842f5]/15 text-[#5842f5] dark:text-[#a5b4fc] text-xs font-extrabold cursor-pointer"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>Dashboard Admin</span>
+                <span>{isDeveloper ? 'Dev Console' : 'Dashboard Admin'}</span>
               </button>
             ) : (
               <span className="text-[11px] theme-text-faint">

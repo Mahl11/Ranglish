@@ -727,10 +727,12 @@ export async function fetchAdminUsers() {
 
 export async function updateAdminUserRole(targetUserId, nextRole) {
   if (!isSupabaseConfigured() || !supabase) return null;
+  const safeRole =
+    nextRole === 'developer' ? 'developer' : nextRole === 'admin' ? 'admin' : 'user';
   const { data, error } = await supabase
     .from('profiles')
     .update({
-      role: nextRole === 'admin' ? 'admin' : 'user',
+      role: safeRole,
       updated_at: new Date().toISOString(),
     })
     .eq('id', targetUserId)

@@ -117,6 +117,7 @@ export function buildOutOfScopeReply(category = 'general') {
       reply_hints: ['Explain my project', 'Tech interview vocab', 'Chat in English'],
       correction: null,
       isOutOfScope: true,
+      _meta: { provider: 'scope_guard', model: '0-token-guard', scopeBlocked: true },
     };
   }
   return {
@@ -125,6 +126,7 @@ export function buildOutOfScopeReply(category = 'general') {
     reply_hints: ['Practice speaking', 'Daily English chat', 'Check a sentence'],
     correction: null,
     isOutOfScope: true,
+    _meta: { provider: 'scope_guard', model: '0-token-guard', scopeBlocked: true },
   };
 }
 
@@ -358,8 +360,12 @@ function extractChatPayload(rawText) {
   return null;
 }
 
-async function callGeminiChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
-  const models = prioritizeHealthyModels(GEMINI_MODELS);
+async function callGeminiChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery, preferredModel = '') {
+  const models = prioritizeHealthyModels(
+    GEMINI_MODELS,
+    preferredModel,
+    (m) => m.startsWith('gemini-') && !m.includes('/')
+  );
 
   const contents = [];
 
@@ -475,11 +481,15 @@ function buildOpenAiMessages(systemPrompt, historyMessages, currentMessage) {
   return messages;
 }
 
-async function callGroqChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
+async function callGroqChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery, preferredModel = '') {
   if (!apiKey || !apiKey.trim()) return { success: false, errorReason: 'missing_api_key' };
 
   const messages = buildOpenAiMessages(systemPrompt, historyMessages, currentMessage);
-  const groqModels = prioritizeHealthyModels(GROQ_MODELS);
+  const groqModels = prioritizeHealthyModels(
+    GROQ_MODELS,
+    preferredModel,
+    (m) => m.startsWith('llama-')
+  );
   let lastErrorReason = 'provider_busy';
 
   for (const model of groqModels) {
@@ -535,11 +545,15 @@ async function callGroqChat(systemPrompt, historyMessages, currentMessage, apiKe
   return { success: false, errorReason: lastErrorReason };
 }
 
-async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery) {
+async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage, apiKey, isIndoQuery, preferredModel = '') {
   if (!apiKey || !apiKey.trim()) return { success: false, errorReason: 'missing_api_key' };
 
   const messages = buildOpenAiMessages(systemPrompt, historyMessages, currentMessage);
-  const fallbackModels = prioritizeHealthyModels(OPENROUTER_FREE_MODELS);
+  const fallbackModels = prioritizeHealthyModels(
+    OPENROUTER_FREE_MODELS,
+    preferredModel,
+    (m) => m.includes('/') && (m.endsWith(':free') || m === 'openrouter/free')
+  );
 
   let lastErrorReason = 'provider_busy';
 
@@ -643,8 +657,9 @@ export default async function handler(req, res) {
   }
   body = body || {};
 
-  const { message = '', history = [], mode = 'casual' } = body;
+  const { message = '', history = [], mode = 'casual', model = '' } = body;
   const cleanMessage = (message || '').trim();
+  const explicitModel = typeof model === 'string' && model.trim() && model.trim() !== 'auto' ? model.trim() : '';
 
   if (!cleanMessage) {
     return res.status(400).json({ error: 'Message cannot be empty' });
@@ -683,30 +698,55 @@ export default async function handler(req, res) {
   const openrouterKey = process.env.OPENROUTER_API_KEY?.trim();
 
   const errorReasons = [];
+  const prefersOpenRouter =
+    Boolean(explicitModel) &&
+    explicitModel.includes('/') &&
+    (explicitModel.endsWith(':free') || explicitModel === 'openrouter/free');
+
+  if (prefersOpenRouter && openrouterKey) {
+    const orFirst = await callOpenRouterChat(systemPrompt, history, cleanMessage, openrouterKey, isIndoQuery, explicitModel);
+    if (orFirst.success) {
+      if (isIndoQuery) orFirst.data.correction = null;
+      return res.status(200).json({
+        ...orFirst.data,
+        _meta: { provider: 'openrouter', model: orFirst.model, scopeBlocked: false },
+      });
+    }
+    if (orFirst.errorReason) errorReasons.push(orFirst.errorReason);
+  }
 
   if (geminiKey) {
-    const geminiRes = await callGeminiChat(systemPrompt, history, cleanMessage, geminiKey, isIndoQuery);
+    const geminiRes = await callGeminiChat(systemPrompt, history, cleanMessage, geminiKey, isIndoQuery, explicitModel);
     if (geminiRes.success) {
       if (isIndoQuery) geminiRes.data.correction = null;
-      return res.status(200).json(geminiRes.data);
+      return res.status(200).json({
+        ...geminiRes.data,
+        _meta: { provider: 'gemini', model: geminiRes.model, scopeBlocked: false },
+      });
     }
     if (geminiRes.errorReason) errorReasons.push(geminiRes.errorReason);
   }
 
   if (groqKey) {
-    const groqRes = await callGroqChat(systemPrompt, history, cleanMessage, groqKey, isIndoQuery);
+    const groqRes = await callGroqChat(systemPrompt, history, cleanMessage, groqKey, isIndoQuery, explicitModel);
     if (groqRes.success) {
       if (isIndoQuery) groqRes.data.correction = null;
-      return res.status(200).json(groqRes.data);
+      return res.status(200).json({
+        ...groqRes.data,
+        _meta: { provider: 'groq', model: groqRes.model, scopeBlocked: false },
+      });
     }
     if (groqRes.errorReason) errorReasons.push(groqRes.errorReason);
   }
 
-  if (openrouterKey) {
-    const openrouterRes = await callOpenRouterChat(systemPrompt, history, cleanMessage, openrouterKey, isIndoQuery);
+  if (!prefersOpenRouter && openrouterKey) {
+    const openrouterRes = await callOpenRouterChat(systemPrompt, history, cleanMessage, openrouterKey, isIndoQuery, explicitModel);
     if (openrouterRes.success) {
       if (isIndoQuery) openrouterRes.data.correction = null;
-      return res.status(200).json(openrouterRes.data);
+      return res.status(200).json({
+        ...openrouterRes.data,
+        _meta: { provider: 'openrouter', model: openrouterRes.model, scopeBlocked: false },
+      });
     }
     if (openrouterRes.errorReason) errorReasons.push(openrouterRes.errorReason);
   }

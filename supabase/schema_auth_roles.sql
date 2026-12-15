@@ -4,17 +4,27 @@
 -- Bersifat idempoten (aman dijalankan ulang jika perlu).
 -- ============================================================================
 
--- 1. TABEL PROFILES (Role: 'user' = Pelajar, 'admin' = Admin)
+-- 1. TABEL PROFILES (Role: 'user' = Pelajar, 'admin' = Admin, 'developer' = Developer)
 CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   email text,
   display_name text,
-  role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+  role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin', 'developer')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Helper SECURITY DEFINER agar policy RLS bisa cek role admin tanpa rekursi
+-- Pastikan constraint role pada tabel yang sudah ada ikut mendukung role 'developer'
+DO $$
+BEGIN
+  ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
+  ALTER TABLE public.profiles
+    ADD CONSTRAINT profiles_role_check CHECK (role IN ('user', 'admin', 'developer'));
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
+
+-- Helper SECURITY DEFINER agar policy RLS bisa cek role admin/developer tanpa rekursi
 CREATE OR REPLACE FUNCTION public.is_admin()
 RETURNS boolean
 LANGUAGE sql
@@ -26,7 +36,22 @@ AS $$
     SELECT 1
     FROM public.profiles
     WHERE id = auth.uid()
-      AND role = 'admin'
+      AND role IN ('admin', 'developer')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_developer()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND role = 'developer'
   );
 $$;
 
@@ -305,13 +330,34 @@ $$;
 GRANT EXECUTE ON FUNCTION public.increment_vocab_search_count(text) TO anon, authenticated;
 
 -- ============================================================================
--- CARA MENJADIKAN AKUN PERTAMAMU SEBAGAI ADMIN:
--- Setelah kamu daftar / login pertama kali di web Ranglish, jalankan perintah ini
--- (ganti dengan email akunmu sendiri):
---
---   UPDATE public.profiles
---   SET role = 'admin', updated_at = now()
---   WHERE email = 'email-kamu@gmail.com';
---
--- Setelah itu refresh halaman Ranglish, tab "Admin" otomatis muncul di Sidebar.
+-- CARA MENJADIKAN AKUN "mahli" SEBAGAI DEVELOPER (DAN/ATAU AKUN LAIN SEBAGAI ADMIN):
+-- Jalankan query berikut di Supabase Dashboard -> SQL Editor (bersifat idempoten):
+-- Memastikan akun mahli (yang sudah ada di auth.users / profiles) tercatat sebagai 'developer'.
+-- ============================================================================
+INSERT INTO public.profiles (id, email, display_name, role)
+SELECT
+  u.id,
+  u.email,
+  COALESCE(
+    NULLIF(u.raw_user_meta_data->>'display_name', ''),
+    NULLIF(u.raw_user_meta_data->>'full_name', ''),
+    NULLIF(u.raw_user_meta_data->>'name', ''),
+    split_part(COALESCE(u.email, 'mahli'), '@', 1)
+  ),
+  'developer'
+FROM auth.users u
+WHERE lower(COALESCE(u.email, '')) LIKE '%mahli%'
+   OR lower(COALESCE(u.raw_user_meta_data->>'display_name', u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', '')) LIKE '%mahli%'
+ON CONFLICT (id) DO UPDATE
+SET
+  role = 'developer',
+  updated_at = now();
+
+UPDATE public.profiles
+SET role = 'developer', updated_at = now()
+WHERE lower(COALESCE(email, '')) LIKE '%mahli%'
+   OR lower(COALESCE(display_name, '')) LIKE '%mahli%';
+
+-- Setelah dijalankan, refresh web Ranglish lalu login dengan akun mahli:
+-- Badge "Developer" & tab "Dev Console" langsung aktif di Sidebar.
 -- ============================================================================

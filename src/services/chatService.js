@@ -186,23 +186,32 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 22000);
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   try {
+    const payload = {
+      characterId: characterId || 'maya',
+      message,
+      history,
+      mode: options?.mode || 'casual',
+    };
+    if (options?.model && options.model !== 'auto') {
+      payload.model = options.model;
+    }
+
     const response = await fetch('/api/chat', {
       method: 'POST',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        characterId: characterId || 'maya',
-        message,
-        history,
-        mode: options?.mode || 'casual'
-      })
+      body: JSON.stringify(payload)
     });
 
     clearTimeout(timeoutId);
+    const latencyMs = Math.round(
+      (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+    );
 
     const data = await response.json().catch(() => null);
 
@@ -210,6 +219,7 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
       if (data && typeof data.reply === 'string') {
         return {
           ...data,
+          _meta: { ...(data._meta || {}), latencyMs },
           isFallbackError: data.isFallbackError ?? true,
           retryable: data.retryable ?? true
         };
@@ -218,22 +228,29 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
         reply: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
         correction: null,
         reply_hints: [],
+        _meta: { provider: 'error', model: 'http_' + response.status, latencyMs },
         isFallbackError: true,
         errorReason: response.status === 429 ? 'quota_exceeded' : 'provider_busy',
         retryable: true
       };
     }
 
-    return (
-      data || {
-        reply: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
-        correction: null,
-        reply_hints: [],
-        isFallbackError: true,
-        errorReason: 'provider_busy',
-        retryable: true
-      }
-    );
+    if (data && typeof data === 'object') {
+      return {
+        ...data,
+        _meta: { ...(data._meta || {}), latencyMs },
+      };
+    }
+
+    return {
+      reply: 'Koneksi ke AI lagi sibuk sebentar — klik tombol Coba Lagi biar Kak Maya langsung bales ya! 🙏',
+      correction: null,
+      reply_hints: [],
+      _meta: { provider: 'error', model: 'empty_body', latencyMs },
+      isFallbackError: true,
+      errorReason: 'provider_busy',
+      retryable: true
+    };
   } catch (err) {
     clearTimeout(timeoutId);
     return {

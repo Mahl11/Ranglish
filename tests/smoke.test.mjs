@@ -55,6 +55,10 @@ import {
   replaceVocabMasteryMap,
   saveVocabItem,
   saveSettings,
+  getSettings,
+  setActiveRuntimeRole,
+  setDevModelOverride,
+  AUTO_MODEL_ID,
 } from '../src/services/storage.js';
 import { normalizePronounsToJaksel } from '../src/utils/pronounNormalizer.js';
 import { cleanExampleSentence } from '../src/utils/textClassifier.js';
@@ -767,4 +771,35 @@ test('Kak Maya Scope Guardrail & Smart LLM Cooldown: tolak coding python 0-token
   clearModelCooldown('gemini-3.5-flash-lite');
   assert.deepEqual(prioritizeHealthyModels(base, 'auto'), base);
   resetModelCooldowns();
+
+  // 4. Pelajar biasa selalu memakai 'auto', override hanya aktif untuk role developer/admin
+  const originalLocal = globalThis.localStorage;
+  const originalSession = globalThis.sessionStorage;
+  const originalWin = globalThis.window;
+  const ls = new Map();
+  const ss = new Map();
+  globalThis.window = globalThis;
+  globalThis.localStorage = {
+    getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+    setItem: (k, v) => ls.set(k, String(v)),
+    removeItem: (k) => ls.delete(k),
+  };
+  globalThis.sessionStorage = {
+    getItem: (k) => (ss.has(k) ? ss.get(k) : null),
+    setItem: (k, v) => ss.set(k, String(v)),
+    removeItem: (k) => ss.delete(k),
+  };
+  try {
+    setDevModelOverride('gemini-3.1-flash-lite-preview');
+    setActiveRuntimeRole('user');
+    assert.equal(getSettings().model, AUTO_MODEL_ID);
+    setActiveRuntimeRole('developer');
+    assert.equal(getSettings().model, 'gemini-3.1-flash-lite-preview');
+    setDevModelOverride(AUTO_MODEL_ID);
+    assert.equal(getSettings().model, AUTO_MODEL_ID);
+  } finally {
+    globalThis.localStorage = originalLocal;
+    globalThis.sessionStorage = originalSession;
+    globalThis.window = originalWin;
+  }
 });

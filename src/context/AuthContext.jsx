@@ -18,6 +18,10 @@ import {
 import {
   getVocabHistory,
   VOCAB_META_EVENT,
+  AUTO_MODEL_ID,
+  setActiveRuntimeRole,
+  getDevModelOverride,
+  setDevModelOverride as persistDevModelOverride,
 } from '../services/storage.js';
 import {
   getPracticeProgress,
@@ -50,6 +54,7 @@ export function AuthProvider({ children }) {
   const [syncError, setSyncError] = useState(null); // null | 'SCHEMA_MISSING' | 'AUTH_ERROR' | 'NETWORK_ERROR'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const [devModelOverride, setDevModelOverrideState] = useState(() => getDevModelOverride());
 
   const syncedUserIdRef = useRef(null);
   const vocabSyncTimerRef = useRef(null);
@@ -463,15 +468,33 @@ export function AuthProvider({ children }) {
   };
 
   const authMode = isSupabaseReady ? 'cloud' : 'local';
-  const role = profile?.role === 'admin' ? 'admin' : 'user';
-  const isAdmin = Boolean(user && role === 'admin');
+  const role =
+    profile?.role === 'developer'
+      ? 'developer'
+      : profile?.role === 'admin'
+      ? 'admin'
+      : 'user';
+  const isDeveloper = Boolean(user && role === 'developer');
+  const isAdmin = Boolean(user && (role === 'admin' || role === 'developer'));
   const isAuthenticated = Boolean(user);
+
+  useEffect(() => {
+    setActiveRuntimeRole(user ? role : 'user');
+  }, [user, role]);
+
+  const setDevModelOverride = (modelId) => {
+    if (!isAdmin) return AUTO_MODEL_ID;
+    const saved = persistDevModelOverride(modelId);
+    setDevModelOverrideState(saved);
+    return saved;
+  };
 
   const value = {
     user,
     profile,
     role,
     authMode,
+    isDeveloper,
     isAdmin,
     isAuthenticated,
     isLoadingAuth,
@@ -481,6 +504,8 @@ export function AuthProvider({ children }) {
     syncError,
     lastSyncedAt,
     isRecoveryMode,
+    devModelOverride: isAdmin ? devModelOverride : AUTO_MODEL_ID,
+    setDevModelOverride,
     signInWithEmail,
     signUpWithEmail,
     resendVerificationEmail,

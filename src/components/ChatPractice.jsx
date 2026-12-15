@@ -18,6 +18,7 @@ import { playSfx, setMicRecordingPause } from '../services/soundEngine';
 import WordBreakdownDrawer from './WordBreakdownDrawer';
 import ChatMessageContent from './ChatMessageContent';
 import MayaMascotAvatar from './MayaMascotAvatar';
+import { useAuth } from '../context/AuthContext';
 import {
   sanitizeTextForSpeech,
   formatNaturalChatMessage,
@@ -117,6 +118,7 @@ function MessageStatusTicks({ status = 'read' }) {
 }
 
 export default function ChatPractice() {
+  const { isAdmin, devModelOverride } = useAuth();
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -666,8 +668,9 @@ export default function ChatPractice() {
     );
 
     try {
+      const chatOpts = { mode: chatMode, model: isAdmin ? devModelOverride : 'auto' };
       let [responseData] = await Promise.all([
-        sendChatMessage('maya', textToSend, baseMessages, { mode: chatMode }),
+        sendChatMessage('maya', textToSend, baseMessages, chatOpts),
         naturalTypingDelayPromise
       ]);
 
@@ -681,9 +684,7 @@ export default function ChatPractice() {
         setIsCharacterTyping(true);
         setRetryNotice('Menyambung ulang ke Kak Maya...');
         await new Promise((resolve) => setTimeout(resolve, 1200));
-        const retryData = await sendChatMessage('maya', textToSend, baseMessages, {
-          mode: chatMode
-        });
+        const retryData = await sendChatMessage('maya', textToSend, baseMessages, chatOpts);
         if (retryData && typeof retryData.reply === 'string') {
           responseData = retryData;
         }
@@ -702,6 +703,7 @@ export default function ChatPractice() {
         text: cleanReply,
         correction: correctionPayload,
         replyHints,
+        meta: responseData._meta || null,
         isFallbackError: !!responseData.isFallbackError,
         errorReason: responseData.isFallbackError ? responseData.errorReason || 'provider_busy' : null,
         failedUserText: responseData.isFallbackError ? textToSend : null,
@@ -1179,9 +1181,18 @@ export default function ChatPractice() {
                   className="mt-1"
                 />
                 <div className="space-y-1 min-w-0 flex flex-col items-start">
-                  <div className="flex items-center gap-2 text-[11px] font-bold theme-text-faint pl-0.5">
+                  <div className="flex items-center gap-2 text-[11px] font-bold theme-text-faint pl-0.5 flex-wrap">
                     <span className="theme-text-main font-semibold">{maya.displayName}</span>
                     <span>{msg.timestamp}</span>
+                    {isAdmin && msg.meta && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 border border-cyan-500/25 text-[9.5px] font-mono font-bold">
+                        {msg.meta.scopeBlocked
+                          ? `0-token Guard · ${msg.meta.latencyMs ?? 0}ms`
+                          : `${msg.meta.model || msg.meta.provider}${
+                              msg.meta.latencyMs ? ` · ${msg.meta.latencyMs}ms` : ''
+                            }`}
+                      </span>
+                    )}
                     {isPinned && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 text-[9.5px] font-black uppercase tracking-wider">
                         <Pin className="w-2.5 h-2.5 fill-amber-500" />

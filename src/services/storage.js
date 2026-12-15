@@ -6,6 +6,8 @@ const MASTERY_KEY = 'ranglish_vocab_mastery';
 
 export const VOCAB_META_EVENT = 'ranglish_vocab_meta_changed';
 export const AUTO_MODEL_ID = 'auto';
+const DEV_MODEL_OVERRIDE_KEY = 'ranglish_dev_model_override';
+const ACTIVE_ROLE_KEY = 'ranglish_active_role';
 
 export const normalizeVocabKey = (word) => String(word || '').trim().toLowerCase();
 
@@ -34,11 +36,57 @@ export const stripTemplateContamination = (text) => {
     .trim();
 };
 
+export const setActiveRuntimeRole = (role = 'user') => {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(ACTIVE_ROLE_KEY, role);
+  } catch {
+    // ignore
+  }
+};
+
+export const getDevModelOverride = () => {
+  if (typeof localStorage === 'undefined') return AUTO_MODEL_ID;
+  try {
+    const val = localStorage.getItem(DEV_MODEL_OVERRIDE_KEY);
+    return val && val.trim() ? val.trim() : AUTO_MODEL_ID;
+  } catch {
+    return AUTO_MODEL_ID;
+  }
+};
+
+export const setDevModelOverride = (modelId = AUTO_MODEL_ID) => {
+  if (typeof localStorage === 'undefined') return AUTO_MODEL_ID;
+  const clean = modelId && String(modelId).trim() ? String(modelId).trim() : AUTO_MODEL_ID;
+  try {
+    if (clean === AUTO_MODEL_ID) {
+      localStorage.removeItem(DEV_MODEL_OVERRIDE_KEY);
+    } else {
+      localStorage.setItem(DEV_MODEL_OVERRIDE_KEY, clean);
+    }
+  } catch {
+    // ignore
+  }
+  return clean;
+};
+
 export const getSettings = () => {
+  let effectiveModel = AUTO_MODEL_ID;
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      const r = sessionStorage.getItem(ACTIVE_ROLE_KEY);
+      if (r === 'developer' || r === 'admin') {
+        effectiveModel = getDevModelOverride();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
     return {
       apiKey: null,
-      model: AUTO_MODEL_ID,
+      model: effectiveModel,
       theme: 'standar',
       customPrompt: ''
     };
@@ -54,9 +102,9 @@ export const getSettings = () => {
         : 'none';
 
       return {
-        // API key dan pemilihan/failover LLM kini dikelola otomatis di server
+        // API key dan pemilihan/failover LLM kini dikelola otomatis di server (override hanya untuk akun developer/admin)
         apiKey: null,
-        model: AUTO_MODEL_ID,
+        model: effectiveModel,
         theme: theme,
         pointerEffect,
       };
@@ -66,7 +114,7 @@ export const getSettings = () => {
   }
   return {
     apiKey: null,
-    model: AUTO_MODEL_ID,
+    model: effectiveModel,
     theme: 'standar',
     pointerEffect: 'none',
   };

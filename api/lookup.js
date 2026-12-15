@@ -330,7 +330,10 @@ export default async function handler(req, res) {
       origin,
     });
     if (orFirst.ok) {
-      return res.status(200).json(orFirst.data);
+      return res.status(200).json({
+        ...orFirst.data,
+        _meta: { provider: "openrouter", model: orFirst.data?.model || explicitModel },
+      });
     }
   }
 
@@ -342,6 +345,7 @@ export default async function handler(req, res) {
         return res.status(200).json({
           provider: "gemini",
           model: geminiResult.model,
+          _meta: { provider: "gemini", model: geminiResult.model },
           choices: [
             {
               index: 0,
@@ -367,7 +371,10 @@ export default async function handler(req, res) {
       groqKey,
     });
     if (groqResult.ok) {
-      return res.status(200).json(groqResult.data);
+      return res.status(200).json({
+        ...groqResult.data,
+        _meta: { provider: "groq", model: groqResult.data?.model || "llama-3.3-70b-versatile" },
+      });
     }
   }
 
@@ -382,7 +389,10 @@ export default async function handler(req, res) {
       origin,
     });
     if (orFallback.ok) {
-      return res.status(200).json(orFallback.data);
+      return res.status(200).json({
+        ...orFallback.data,
+        _meta: { provider: "openrouter", model: orFallback.data?.model || "openrouter/free" },
+      });
     }
     return res
       .status(orFallback.status || 500)

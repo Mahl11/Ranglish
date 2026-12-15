@@ -18,6 +18,7 @@ import {
   Play,
   Pause,
   SkipForward,
+  Code2,
 } from 'lucide-react';
 import { getAppTheme, setAppTheme } from '../services/storage';
 import { TOTAL_PRACTICE_LEVELS } from '../services/practiceStorage';
@@ -59,7 +60,7 @@ export default function Sidebar({
   onOpenAuth,
   onOpenProfile,
 }) {
-  const { user, profile, authMode, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
+  const { user, profile, authMode, isDeveloper, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
@@ -141,11 +142,11 @@ export default function Sidebar({
       ? [
           {
             id: 'admin',
-            label: 'Admin',
-            icon: ShieldCheck,
+            label: isDeveloper ? 'Dev Console' : 'Admin',
+            icon: isDeveloper ? Code2 : ShieldCheck,
             count: null,
             disabled: false,
-            badge: 'Panel',
+            badge: isDeveloper ? 'Dev' : 'Panel',
           },
         ]
       : []),
@@ -263,12 +264,14 @@ export default function Sidebar({
                   </p>
                   <span
                     className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold shrink-0 ${
-                      isAdmin
+                      isDeveloper
+                        ? 'bg-gradient-to-r from-cyan-500 to-[#5842f5] text-white'
+                        : isAdmin
                         ? 'bg-[#5842f5] text-white'
                         : 'bg-emerald-500/15 text-emerald-600'
                     }`}
                   >
-                    {isAdmin ? 'Admin' : 'Pelajar'}
+                    {isDeveloper ? 'Dev' : isAdmin ? 'Admin' : 'Pelajar'}
                   </span>
                 </div>
                 <p className="text-[10px] theme-text-muted flex items-center gap-1">
