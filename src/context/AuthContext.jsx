@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { supabase, isSupabaseConfigured, initSupabaseRuntime } from '../services/supabase.js';
+import {
+  supabase,
+  isSupabaseConfigured,
+  initSupabaseRuntime,
+  fetchSupabaseAuthCapabilities,
+} from '../services/supabase.js';
 import {
   fetchOrCreateProfile,
   mergeAndSyncUserData,
@@ -12,26 +17,32 @@ import {
 } from '../services/userSync.js';
 import {
   getVocabHistory,
-  replaceVocabHistory,
-  replaceVocabFavorites,
-  replaceVocabMasteryMap,
   VOCAB_META_EVENT,
 } from '../services/storage.js';
 import {
   getPracticeProgress,
-  replacePracticeProgress,
-  clearActiveQuizSession,
 } from '../services/practiceStorage.js';
 import {
   CHAT_CHANGED_EVENT,
-  replaceAllChatSessions,
-  replaceAllMayaDrawerChats,
 } from '../services/chatService.js';
+import {
+  getActiveLocalAccountSession,
+  registerLocalAccount,
+  signInLocalAccount,
+  signOutLocalAccount,
+  saveUserVaultSnapshot,
+  loadUserVaultSnapshot,
+  applyLearningSnapshot,
+  clearWorkingLearningState,
+  exportLearningBundle,
+  importLearningBundle,
+} from '../services/localAccounts.js';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [isSupabaseReady, setIsSupabaseReady] = useState(() => isSupabaseConfigured());
+  const [isGoogleEnabled, setIsGoogleEnabled] = useState(false);
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
@@ -84,10 +95,16 @@ export function AuthProvider({ children }) {
     }
 
     if (shouldInitialSync) {
+      const localVault = loadUserVaultSnapshot(authUser.id);
+      if (localVault) {
+        applyLearningSnapshot(localVault, { mergeWithCurrent: true, source: 'cloud_sync' });
+      }
       try {
         await mergeAndSyncUserData(authUser.id);
+        saveUserVaultSnapshot(authUser.id);
         markSyncSuccess();
       } catch (err) {
+        saveUserVaultSnapshot(authUser.id);
         console.warn('[Auth] Initial cloud sync warning:', err);
         markSyncFailure(err);
       }
@@ -104,11 +121,27 @@ export function AuthProvider({ children }) {
         if (!isMounted) return;
         if (!hydrated || !supabase) {
           setIsSupabaseReady(false);
+          setIsGoogleEnabled(false);
+          const localSession = getActiveLocalAccountSession();
+          if (localSession?.user?.id) {
+            setUser(localSession.user);
+            setProfile(localSession.profile);
+            syncedUserIdRef.current = localSession.user.id;
+            const localVault = loadUserVaultSnapshot(localSession.user.id);
+            if (localVault) {
+              applyLearningSnapshot(localVault, { mergeWithCurrent: true, source: 'cloud_sync' });
+            }
+            markSyncSuccess();
+          }
           setIsLoadingAuth(false);
           return;
         }
         setIsSupabaseReady(true);
       }
+
+      fetchSupabaseAuthCapabilities().then((caps) => {
+        if (isMounted) setIsGoogleEnabled(Boolean(caps.googleEnabled));
+      });
 
       try {
         const {
@@ -142,13 +175,22 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  // Sinkronisasi otomatis perubahan lokal ke cloud ketika user sudah login
+  // Sinkronisasi otomatis perubahan lokal ke vault akun + cloud ketika user sudah login
   useEffect(() => {
-    if (!user?.id || !isSupabaseReady) return undefined;
+    if (!user?.id) return undefined;
+
+    const syncLocalVaultOnly = () => {
+      saveUserVaultSnapshot(user.id);
+      if (!isSupabaseReady) {
+        markSyncSuccess();
+      }
+    };
 
     const handleHistoryChange = (e) => {
       const detail = e.detail;
       if (detail?.source === 'cloud_sync') return;
+      syncLocalVaultOnly();
+      if (!isSupabaseReady) return;
 
       if (detail?.action === 'delete' && detail?.wordKey) {
         setSyncStatus('syncing');
@@ -179,6 +221,7 @@ export function AuthProvider({ children }) {
             ? detail.items
             : getVocabHistory();
           await pushVocabHistoryToCloud(user.id, latestHistory);
+          saveUserVaultSnapshot(user.id);
           markSyncSuccess();
         } catch (err) {
           markSyncFailure(err);
@@ -189,6 +232,8 @@ export function AuthProvider({ children }) {
     const handlePracticeChange = (e) => {
       const detail = e.detail;
       if (detail?.source === 'cloud_sync') return;
+      syncLocalVaultOnly();
+      if (!isSupabaseReady) return;
 
       if (practiceSyncTimerRef.current) clearTimeout(practiceSyncTimerRef.current);
       practiceSyncTimerRef.current = setTimeout(async () => {
@@ -196,6 +241,7 @@ export function AuthProvider({ children }) {
         try {
           const latestProgress = detail?.progress || getPracticeProgress();
           await pushPracticeProgressToCloud(user.id, latestProgress);
+          saveUserVaultSnapshot(user.id);
           markSyncSuccess();
         } catch (err) {
           markSyncFailure(err);
@@ -204,6 +250,9 @@ export function AuthProvider({ children }) {
     };
 
     const scheduleLearningStateSync = (delayMs = 800, includeVocabMeta = false) => {
+      syncLocalVaultOnly();
+      if (!isSupabaseReady) return;
+
       if (learningStateSyncTimerRef.current) clearTimeout(learningStateSyncTimerRef.current);
       learningStateSyncTimerRef.current = setTimeout(async () => {
         setSyncStatus('syncing');
@@ -215,6 +264,7 @@ export function AuthProvider({ children }) {
               await pushVocabHistoryToCloud(user.id, hist);
             }
           }
+          saveUserVaultSnapshot(user.id);
           markSyncSuccess();
         } catch (err) {
           markSyncFailure(err);
@@ -249,7 +299,14 @@ export function AuthProvider({ children }) {
   }, [user?.id, isSupabaseReady]);
 
   const signInWithEmail = async (email, password) => {
-    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    if (!supabase || !isSupabaseReady) {
+      const session = await signInLocalAccount(email, password);
+      setUser(session.user);
+      setProfile(session.profile);
+      syncedUserIdRef.current = session.user.id;
+      markSyncSuccess();
+      return session;
+    }
     const cleanEmail = email.trim().toLowerCase();
     const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
@@ -260,7 +317,14 @@ export function AuthProvider({ children }) {
   };
 
   const signUpWithEmail = async ({ email, password, displayName }) => {
-    if (!supabase) throw new Error('Layanan akun cloud sedang belum tersedia.');
+    if (!supabase || !isSupabaseReady) {
+      const session = await registerLocalAccount({ email, password, displayName });
+      setUser(session.user);
+      setProfile(session.profile);
+      syncedUserIdRef.current = session.user.id;
+      markSyncSuccess();
+      return { session, user: session.user };
+    }
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = (displayName || '').trim() || cleanEmail.split('@')[0];
     const { data, error } = await supabase.auth.signUp({
@@ -331,8 +395,15 @@ export function AuthProvider({ children }) {
     if (practiceSyncTimerRef.current) clearTimeout(practiceSyncTimerRef.current);
     if (learningStateSyncTimerRef.current) clearTimeout(learningStateSyncTimerRef.current);
 
-    if (supabase) {
+    if (user?.id) {
+      saveUserVaultSnapshot(user.id);
+    }
+
+    if (supabase && isSupabaseReady) {
       await supabase.auth.signOut();
+      clearWorkingLearningState('cloud_sync');
+    } else {
+      signOutLocalAccount();
     }
 
     setUser(null);
@@ -342,43 +413,56 @@ export function AuthProvider({ children }) {
     setSyncError(null);
     setLastSyncedAt(null);
     setIsRecoveryMode(false);
-
-    // Bersihkan data pribadi lokal agar tidak bocor ke akun berikutnya di browser yang sama
-    clearActiveQuizSession();
-    replaceVocabHistory([]);
-    replacePracticeProgress({});
-    replaceVocabFavorites([], 'cloud_sync');
-    replaceVocabMasteryMap({}, 'cloud_sync');
-    replaceAllChatSessions({}, 'cloud_sync');
-    replaceAllMayaDrawerChats({}, 'cloud_sync');
-    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-      try {
-        localStorage.removeItem('ranglish_last_search');
-        localStorage.removeItem('ranglish_pinned_msg_maya');
-        localStorage.removeItem('ranglish_target_prompt');
-        localStorage.removeItem('ranglish_ai_vocab_bank');
-      } catch {
-        // Ignore storage errors gracefully
-      }
-    }
   };
 
   const refreshSync = async () => {
     if (!user?.id) return { ok: false, errorCode: null };
+    if (!isSupabaseReady || !supabase) {
+      saveUserVaultSnapshot(user.id);
+      markSyncSuccess();
+      return { ok: true, errorCode: null };
+    }
     setSyncStatus('syncing');
     setSyncError(null);
     try {
       const prof = await fetchOrCreateProfile(user);
       setProfile(prof);
       await mergeAndSyncUserData(user.id);
+      saveUserVaultSnapshot(user.id);
       markSyncSuccess();
       return { ok: true, errorCode: null };
     } catch (err) {
+      saveUserVaultSnapshot(user.id);
       markSyncFailure(err);
       return { ok: false, errorCode: classifySyncError(err) };
     }
   };
 
+  const exportUserBackup = () =>
+    exportLearningBundle({
+      email: user?.email,
+      displayName: profile?.display_name,
+    });
+
+  const importUserBackup = async (rawJson) => {
+    const imported = importLearningBundle(rawJson, { merge: true });
+    if (user?.id) {
+      saveUserVaultSnapshot(user.id);
+      if (isSupabaseReady && supabase) {
+        try {
+          await mergeAndSyncUserData(user.id);
+          markSyncSuccess();
+        } catch (err) {
+          markSyncFailure(err);
+        }
+      } else {
+        markSyncSuccess();
+      }
+    }
+    return imported;
+  };
+
+  const authMode = isSupabaseReady ? 'cloud' : 'local';
   const role = profile?.role === 'admin' ? 'admin' : 'user';
   const isAdmin = Boolean(user && role === 'admin');
   const isAuthenticated = Boolean(user);
@@ -387,10 +471,12 @@ export function AuthProvider({ children }) {
     user,
     profile,
     role,
+    authMode,
     isAdmin,
     isAuthenticated,
     isLoadingAuth,
     isSupabaseReady,
+    isGoogleEnabled,
     syncStatus,
     syncError,
     lastSyncedAt,
@@ -403,6 +489,8 @@ export function AuthProvider({ children }) {
     updatePassword,
     signOut,
     refreshSync,
+    exportUserBackup,
+    importUserBackup,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

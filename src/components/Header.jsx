@@ -9,7 +9,7 @@ import {
 } from '../services/soundEngine';
 
 export default function Header({ streakCount = 0, onOpenSettings, onOpenAuth, onOpenProfile, onSelectTab }) {
-  const { user, profile, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
+  const { user, profile, authMode, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [isBgmPlaying, setIsBgmPlaying] = useState(() => getAudioRuntimeState().isBgmPlaying);
@@ -172,14 +172,22 @@ export default function Header({ streakCount = 0, onOpenSettings, onOpenAuth, on
                     </div>
                     <p className="text-[10.5px] theme-text-muted truncate">{user?.email}</p>
                     <p className="text-[10px] theme-text-faint mt-0.5">
-                      Cloud:{' '}
-                      <span className={syncStatus === 'error' ? 'text-amber-500 font-bold' : 'text-emerald-500 font-bold'}>
-                        {syncStatus === 'syncing'
+                      Penyimpanan:{' '}
+                      <span
+                        className={
+                          syncStatus === 'error' && isAdmin && syncError === 'SCHEMA_MISSING'
+                            ? 'text-amber-500 font-bold'
+                            : 'text-emerald-500 font-bold'
+                        }
+                      >
+                        {authMode === 'local'
+                          ? 'Akun Perangkat'
+                          : syncStatus === 'syncing'
                           ? 'Sinkron...'
                           : syncStatus === 'error'
-                          ? syncError === 'SCHEMA_MISSING'
+                          ? isAdmin && syncError === 'SCHEMA_MISSING'
                             ? 'Setup DB'
-                            : 'Tertunda'
+                            : 'Tersimpan'
                           : 'Tersinkron'}
                       </span>
                     </p>

@@ -16,6 +16,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { listLocalAccounts } from '../services/localAccounts';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -97,7 +98,8 @@ function evaluatePasswordStrength(pw) {
 
 export default function AuthModal({ isOpen, onClose }) {
   const {
-    isSupabaseReady,
+    authMode,
+    isGoogleEnabled,
     isRecoveryMode,
     signInWithEmail,
     signUpWithEmail,
@@ -119,6 +121,7 @@ export default function AuthModal({ isOpen, onClose }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [savedLocalAccounts, setSavedLocalAccounts] = useState([]);
 
   const nameInputRef = useRef(null);
   const emailInputRef = useRef(null);
@@ -143,6 +146,7 @@ export default function AuthModal({ isOpen, onClose }) {
     setNeedsEmailConfirm(false);
     setIsSubmitting(false);
     setIsGooglePending(false);
+    setSavedLocalAccounts(authMode === 'local' ? listLocalAccounts() : []);
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -184,7 +188,7 @@ export default function AuthModal({ isOpen, onClose }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isSubmitting || isGooglePending || !isSupabaseReady) return;
+    if (isSubmitting || isGooglePending) return;
 
     setErrorMsg('');
     setSuccessMsg('');
@@ -284,7 +288,7 @@ export default function AuthModal({ isOpen, onClose }) {
   };
 
   const handleGoogleLogin = async () => {
-    if (isSubmitting || isGooglePending || !isSupabaseReady) return;
+    if (isSubmitting || isGooglePending || authMode !== 'cloud' || !isGoogleEnabled) return;
     setErrorMsg('');
     setSuccessMsg('');
     setNeedsEmailConfirm(false);
@@ -315,21 +319,21 @@ export default function AuthModal({ isOpen, onClose }) {
     }
   };
 
-  const modalTitle = !isSupabaseReady
-    ? 'Mode Belajar Lokal Aktif'
-    : mode === 'login'
-    ? 'Masuk ke Akun Ranglish'
-    : mode === 'register'
-    ? 'Daftar Akun Pelajar'
-    : mode === 'forgot'
-    ? 'Reset Password Akun'
-    : 'Buat Password Baru';
+  const modalTitle =
+    mode === 'login'
+      ? 'Masuk ke Akun Ranglish'
+      : mode === 'register'
+      ? 'Daftar Akun Pelajar'
+      : mode === 'forgot'
+      ? 'Reset Password Akun'
+      : 'Buat Password Baru';
 
-  const modalSubtitle = !isSupabaseReady
-    ? 'Sinkronisasi akun cloud sedang disiapkan oleh pengelola'
-    : mode === 'recovery'
-    ? 'Atur password baru yang aman untuk akun Ranglish kamu'
-    : 'Simpan riwayat kosakata, favorit, latihan, dan chat Kak Maya ke cloud';
+  const modalSubtitle =
+    mode === 'recovery'
+      ? 'Atur password baru yang aman untuk akun Ranglish kamu'
+      : authMode === 'cloud'
+      ? 'Simpan riwayat kosakata, favorit, latihan, dan chat Kak Maya ke cloud'
+      : 'Simpan riwayat kosakata, favorit, latihan, dan chat Kak Maya per akun';
 
   const anyBusy = isSubmitting || isGooglePending;
 
@@ -375,47 +379,6 @@ export default function AuthModal({ isOpen, onClose }) {
         </div>
 
         <div className="p-5 space-y-4">
-          {!isSupabaseReady ? (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl theme-bg-subtle border theme-border space-y-2.5">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-extrabold theme-text-main">
-                      Layanan Akun Cloud Sedang Dalam Aktivasi
-                    </p>
-                    <p className="text-xs theme-text-muted leading-relaxed">
-                      Kamu tetap bisa menggunakan seluruh fitur belajar tanpa login lewat{' '}
-                      <strong className="theme-text-main">Mode Tamu</strong> — kosakata, favorit, latihan 50 stage, Speaking, dan obrolan Kak Maya tetap tersimpan di perangkat ini.
-                    </p>
-                  </div>
-                </div>
-                <ul className="pt-1 space-y-1.5 text-[11.5px] theme-text-muted pl-1">
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <span>Kamus AI, Phrasal Verbs & Audio TTS aktif penuh</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <span>Latihan 50 Level, Speaking & Kak Maya siap dipakai</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <span>Riwayat belajarmu tersimpan otomatis di browser ini</span>
-                  </li>
-                </ul>
-              </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full py-2.5 px-4 rounded-2xl bg-[#5842f5] hover:bg-[#4338ca] text-white text-xs sm:text-sm font-extrabold shadow-md shadow-indigo-500/20 transition cursor-pointer"
-              >
-                Lanjutkan dengan Mode Tamu
-              </button>
-            </div>
-          ) : (
-            <>
               {(mode === 'login' || mode === 'register') && (
                 <>
                   {/* Mode Switcher */}
@@ -454,47 +417,79 @@ export default function AuthModal({ isOpen, onClose }) {
                     </button>
                   </div>
 
-                  {/* Google OAuth Button */}
-                  <button
-                    type="button"
-                    onClick={handleGoogleLogin}
-                    disabled={anyBusy}
-                    className="w-full py-2.5 px-4 rounded-2xl theme-bg-subtle hover:theme-bg-card border theme-border hover:border-[#5842f5]/40 text-xs font-extrabold theme-text-main flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5842f5]/40"
-                  >
-                    {isGooglePending ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#5842f5]" />
-                    ) : (
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                        />
-                      </svg>
-                    )}
-                    <span>
-                      {isGooglePending ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}
-                    </span>
-                  </button>
+                  {/* Google OAuth Button — shown only when enabled on Supabase */}
+                  {authMode === 'cloud' && isGoogleEnabled && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleGoogleLogin}
+                        disabled={anyBusy}
+                        className="w-full py-2.5 px-4 rounded-2xl theme-bg-subtle hover:theme-bg-card border theme-border hover:border-[#5842f5]/40 text-xs font-extrabold theme-text-main flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5842f5]/40"
+                      >
+                        {isGooglePending ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#5842f5]" />
+                        ) : (
+                          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <path
+                              fill="#4285F4"
+                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                            />
+                          </svg>
+                        )}
+                        <span>
+                          {isGooglePending ? 'Menghubungkan ke Google...' : 'Lanjutkan dengan Google'}
+                        </span>
+                      </button>
 
-                  <div className="flex items-center gap-3">
-                    <span className="h-px flex-1 border-t theme-border-subtle" />
-                    <span className="text-[11px] font-bold theme-text-faint shrink-0">
-                      atau pakai email
-                    </span>
-                    <span className="h-px flex-1 border-t theme-border-subtle" />
-                  </div>
+                      <div className="flex items-center gap-3">
+                        <span className="h-px flex-1 border-t theme-border-subtle" />
+                        <span className="text-[11px] font-bold theme-text-faint shrink-0">
+                          atau pakai email
+                        </span>
+                        <span className="h-px flex-1 border-t theme-border-subtle" />
+                      </div>
+                    </>
+                  )}
+
+                  {/* Quick email fill chips for saved local accounts */}
+                  {authMode === 'local' && mode === 'login' && savedLocalAccounts.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-bold theme-text-faint">
+                        Akun tersimpan di perangkat ini:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {savedLocalAccounts.map((acc) => (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            onClick={() => {
+                              setEmail(acc.email);
+                              setErrorMsg('');
+                              passwordInputRef.current?.focus();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl theme-bg-subtle border theme-border hover:border-[#5842f5]/50 text-[11px] font-bold theme-text-main transition cursor-pointer"
+                          >
+                            <span className="w-4 h-4 rounded-full bg-[#5842f5] text-white text-[9px] font-black flex items-center justify-center">
+                              {(acc.displayName || acc.email).charAt(0).toUpperCase()}
+                            </span>
+                            <span className="truncate max-w-[140px]">{acc.displayName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -562,7 +557,7 @@ export default function AuthModal({ isOpen, onClose }) {
                       <label htmlFor="auth-password" className="block text-[11px] font-bold theme-text-muted">
                         {mode === 'recovery' ? 'Password Baru' : 'Password'}
                       </label>
-                      {mode === 'login' && (
+                      {mode === 'login' && authMode === 'cloud' && (
                         <button
                           type="button"
                           onClick={() => switchMode('forgot')}
@@ -689,10 +684,10 @@ export default function AuthModal({ isOpen, onClose }) {
               </form>
 
               <p className="text-[11px] theme-text-faint text-center leading-relaxed pt-1">
-                Mode Tamu tetap bisa dipakai kapan saja. Saat masuk, riwayat kosakata, kata favorit, progres latihan & Speaking, serta obrolan Kak Maya otomatis tersimpan di akunmu.
+                {authMode === 'cloud'
+                  ? 'Mode Tamu tetap bisa dipakai kapan saja. Saat masuk, riwayat kosakata, kata favorit, progres latihan & Speaking, serta obrolan Kak Maya otomatis tersimpan di akunmu.'
+                  : 'Mode Tamu tetap bisa dipakai kapan saja. Akun menyimpan riwayat kosakata, favorit, progres latihan & Speaking, serta chat Kak Maya secara terpisah di perangkat ini dan siap di-backup kapan saja.'}
               </p>
-            </>
-          )}
         </div>
       </div>
     </div>,

@@ -59,7 +59,7 @@ export default function Sidebar({
   onOpenAuth,
   onOpenProfile,
 }) {
-  const { user, profile, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
+  const { user, profile, authMode, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
@@ -274,16 +274,20 @@ export default function Sidebar({
                 <p className="text-[10px] theme-text-muted flex items-center gap-1">
                   <Cloud
                     className={`w-2.5 h-2.5 ${
-                      syncStatus === 'error' ? 'text-amber-500' : 'text-[#5842f5]'
+                      syncStatus === 'error' && isAdmin && syncError === 'SCHEMA_MISSING'
+                        ? 'text-amber-500'
+                        : 'text-[#5842f5]'
                     }`}
                   />
                   <span>
-                    {syncStatus === 'syncing'
+                    {authMode === 'local'
+                      ? 'Jejak Aktif'
+                      : syncStatus === 'syncing'
                       ? 'Sinkron...'
                       : syncStatus === 'error'
-                      ? syncError === 'SCHEMA_MISSING'
+                      ? isAdmin && syncError === 'SCHEMA_MISSING'
                         ? 'Setup DB'
-                        : 'Sync Gagal'
+                        : 'Tersimpan'
                       : 'Jejak & Sync'}
                   </span>
                 </p>

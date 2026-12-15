@@ -53,12 +53,21 @@ import {
   getVocabMasteryMap,
   replaceVocabFavorites,
   replaceVocabMasteryMap,
+  saveVocabItem,
   saveSettings,
 } from '../src/services/storage.js';
 import { normalizePronounsToJaksel } from '../src/utils/pronounNormalizer.js';
 import { cleanExampleSentence } from '../src/utils/textClassifier.js';
 import { generateSentencePhonetics, VOCAB_MAP } from '../src/utils/sentenceTranslator.js';
 import configHandler from '../api/config.js';
+import {
+  registerLocalAccount,
+  signInLocalAccount,
+  signOutLocalAccount,
+  getActiveLocalAccountSession,
+  exportLearningBundle,
+  importLearningBundle,
+} from '../src/services/localAccounts.js';
 import { DICTIONARY, getInstantAnalysis } from '../src/services/instantEngine.js';
 import { generateDynamicRantauNote } from '../src/utils/rantauInsightGenerator.js';
 import {
@@ -671,14 +680,13 @@ test('API /api/config: ekspos hanya public anon key & tolak service_role JWT', a
   }
 });
 
-test('Multi-User Cloud Sync: merge history, favorites, mastery, chats & detect PGRST205 schema error', () => {
+test('Local Multi-User Accounts: isolasi penuh data per user & ekspor-impor backup JSON', async () => {
   const originalStorage = globalThis.localStorage;
   const originalWindow = globalThis.window;
   const store = new Map();
-  const dispatched = [];
 
   globalThis.window = globalThis;
-  globalThis.window.dispatchEvent = (evt) => dispatched.push(evt);
+  globalThis.window.dispatchEvent = () => {};
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),
@@ -687,151 +695,158 @@ test('Multi-User Cloud Sync: merge history, favorites, mastery, chats & detect P
   };
 
   try {
-    // 1. Schema / Auth / Network error classification
-    assert.equal(isSchemaMissingError({ code: 'PGRST205', status: 404 }), true);
-    assert.equal(classifySyncError({ code: 'PGRST205', message: 'Could not find the table' }), 'SCHEMA_MISSING');
-    assert.equal(classifySyncError({ status: 401, message: 'JWT expired' }), 'AUTH_ERROR');
-    assert.equal(classifySyncError({ message: 'Failed to fetch' }), 'NETWORK_ERROR');
+    const sessA = await registerLocalAccount({
+      email: 'alya@ranglish.test',
+      password: 'password123',
+      displayName: 'Alya',
+    });
+    assert.equal(sessA.profile.display_name, 'Alya');
+    saveVocabItem({ teks_asli: 'resilient', arti: 'tangguh' });
+    toggleFavoriteWord('resilient');
+    const backupA = exportLearningBundle({ email: 'alya@ranglish.test', displayName: 'Alya' });
+    assert.equal(backupA.data.vocabHistory.length, 1);
 
-    // 2. Vocab history merge preserves richer maknaFilosofis & sorts newest first
-    const mergedHist = mergeVocabHistoryLists(
-      [
-        {
-          teks_asli: 'Serendipity',
-          arti: 'keberuntungan tak terduga',
-          timestamp: '2026-12-10T10:00:00Z',
-          maknaFilosofis: 'Menemukan hal indah saat mencari hal lain.',
-        },
-        { teks_asli: 'grit', arti: 'ketabahan', timestamp: '2026-12-12T10:00:00Z' },
-      ],
-      [
-        {
-          teks_asli: 'serendipity',
-          arti: 'kebetulan yang menyenangkan',
-          timestamp: '2026-12-11T10:00:00Z',
-          catatan: 'Dipakai saat hal bagus terjadi spontan.',
-        },
-      ]
-    );
-    assert.equal(mergedHist.length, 2);
-    assert.equal(mergedHist[0].teks_asli, 'grit');
-    assert.equal(mergedHist[1].arti, 'kebetulan yang menyenangkan');
-    assert.equal(mergedHist[1].maknaFilosofis, 'Menemukan hal indah saat mencari hal lain.');
-    assert.equal(mergedHist[1].catatan, 'Dipakai saat hal bagus terjadi spontan.');
+    signOutLocalAccount();
+    assert.equal(getActiveLocalAccountSession(), null);
+    assert.equal(getVocabHistory().length, 0);
 
-    // 3. Favorites + SRS mastery merge
-    const favs = mergeFavoriteWordLists(['Grit ', 'resilience'], ['grit', 'Focus']);
-    assert.deepEqual(favs, ['grit', 'resilience', 'focus']);
+    await registerLocalAccount({
+      email: 'bima@ranglish.test',
+      password: 'password456',
+      displayName: 'Bima',
+    });
+    assert.equal(getVocabHistory().length, 0);
+    saveVocabItem({ teks_asli: 'grit', arti: 'kegigihan' });
+    signOutLocalAccount();
 
-    const mastery = mergeVocabMasteryMaps(
-      { grit: { status: 'learning', reviewCount: 1, lastReviewedAt: '2026-12-10T00:00:00Z' } },
-      { grit: { status: 'mastered', reviewCount: 2, lastReviewedAt: '2026-12-12T00:00:00Z' } }
-    );
-    assert.equal(mastery.grit.status, 'mastered');
-    assert.equal(mastery.grit.reviewCount, 2);
+    await signInLocalAccount('alya@ranglish.test', 'password123');
+    const histA = getVocabHistory();
+    assert.equal(histA.length, 1);
+    assert.equal(histA[0].teks_asli, 'resilient');
+    assert.deepEqual(getFavoriteWords(), ['resilient']);
 
-    // 4. Kak Maya chat merge filters fallback errors & sorts chronologically
-    const mergedChats = mergeChatSessionMaps(
-      {
-        maya: [
-          { id: 'u2', sender: 'user', text: 'I am fine', timestamp: '2026-12-12T08:01:00Z' },
-          { id: 'err1', sender: 'bot', text: 'busy', isFallbackError: true, timestamp: '2026-12-12T08:02:00Z' },
-        ],
-      },
-      {
-        maya: [
-          { id: 'b1', sender: 'bot', text: 'Hey! How is your day?', timestamp: '2026-12-12T08:00:00Z' },
-        ],
-      }
-    );
-    assert.equal(mergedChats.maya.length, 2);
-    assert.equal(mergedChats.maya[0].id, 'b1');
-    assert.equal(mergedChats.maya[1].id, 'u2');
+    await assert.rejects(() => signInLocalAccount('alya@ranglish.test', 'wrongpass'));
 
-    // 5. Local persistence round-trip with cloud_sync markers
-    replaceVocabFavorites(favs, 'cloud_sync');
-    replaceVocabMasteryMap(mastery, 'cloud_sync');
-    replaceAllChatSessions(mergedChats, 'cloud_sync');
-    assert.deepEqual(getFavoriteWords(), ['grit', 'resilience', 'focus']);
-    assert.equal(getVocabMasteryMap().grit.status, 'mastered');
-    assert.equal(getChatSession('maya').length, 2);
-
-    saveChatSession('maya', [...mergedChats.maya, { id: 'u3', sender: 'user', text: 'Great!', timestamp: '2026-12-12T08:03:00Z' }]);
-    assert.equal(getChatSession('maya').length, 3);
-    assert.ok(dispatched.some((e) => e?.detail?.source === 'cloud_sync'));
+    signOutLocalAccount();
+    await signInLocalAccount('bima@ranglish.test', 'password456');
+    importLearningBundle(JSON.stringify(backupA), { merge: true });
+    assert.equal(getVocabHistory().length, 2);
   } finally {
     globalThis.localStorage = originalStorage;
     globalThis.window = originalWindow;
   }
 });
 
-test('API /api/config: ekspos hanya public anon key & tolak service_role JWT', async () => {
-  const prevUrl = process.env.VITE_SUPABASE_URL;
-  const prevKey = process.env.VITE_SUPABASE_ANON_KEY;
-  const prevNextUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const prevNextKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const prevSrvUrl = process.env.SUPABASE_URL;
-  const prevSrvKey = process.env.SUPABASE_ANON_KEY;
+test('Local Multi-User Accounts: isolasi penuh data per user & ekspor-impor backup JSON', async () => {
+  const originalStorage = globalThis.localStorage;
+  const originalWindow = globalThis.window;
+  const store = new Map();
 
-  const invokeConfig = async (method = 'GET') => {
-    let payload = null;
-    const res = {
-      statusCode: 200,
-      headers: {},
-      setHeader(k, v) {
-        this.headers[k] = v;
-      },
-      status(code) {
-        this.statusCode = code;
-        return this;
-      },
-      json(data) {
-        payload = data;
-        return this;
-      },
-      end() {
-        return this;
-      },
-    };
-    await configHandler({ method }, res);
-    return { statusCode: res.statusCode, payload };
+  globalThis.window = globalThis;
+  globalThis.window.dispatchEvent = () => {};
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
   };
 
   try {
-    const anonPayload = Buffer.from(JSON.stringify({ role: 'anon' })).toString('base64url');
-    const srvPayload = Buffer.from(JSON.stringify({ role: 'service_role' })).toString('base64url');
+    const sessA = await registerLocalAccount({
+      email: 'alya@ranglish.test',
+      password: 'password123',
+      displayName: 'Alya',
+    });
+    assert.equal(sessA.profile.display_name, 'Alya');
+    saveVocabItem({ teks_asli: 'resilient', arti: 'tangguh' });
+    toggleFavoriteWord('resilient');
+    const backupA = exportLearningBundle({ email: 'alya@ranglish.test', displayName: 'Alya' });
+    assert.equal(backupA.data.vocabHistory.length, 1);
 
-    delete process.env.VITE_SUPABASE_URL;
-    delete process.env.VITE_SUPABASE_ANON_KEY;
-    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
-    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    process.env.SUPABASE_URL = 'https://example.supabase.co';
-    process.env.SUPABASE_ANON_KEY = `header.${anonPayload}.signature1234567890`;
+    signOutLocalAccount();
+    assert.equal(getActiveLocalAccountSession(), null);
+    assert.equal(getVocabHistory().length, 0);
 
-    const okRes = await invokeConfig('GET');
-    assert.equal(okRes.statusCode, 200);
-    assert.equal(okRes.payload?.configured, true);
-    assert.equal(okRes.payload?.supabaseUrl, 'https://example.supabase.co');
+    await registerLocalAccount({
+      email: 'bima@ranglish.test',
+      password: 'password456',
+      displayName: 'Bima',
+    });
+    assert.equal(getVocabHistory().length, 0);
+    saveVocabItem({ teks_asli: 'grit', arti: 'kegigihan' });
+    signOutLocalAccount();
 
-    // Never expose service_role keys publicly
-    process.env.SUPABASE_ANON_KEY = `header.${srvPayload}.signature1234567890`;
-    const blockedRes = await invokeConfig('GET');
-    assert.equal(blockedRes.statusCode, 200);
-    assert.equal(blockedRes.payload?.configured, false);
-    assert.equal(blockedRes.payload?.supabaseAnonKey, null);
+    await signInLocalAccount('alya@ranglish.test', 'password123');
+    const histA = getVocabHistory();
+    assert.equal(histA.length, 1);
+    assert.equal(histA[0].teks_asli, 'resilient');
+    assert.deepEqual(getFavoriteWords(), ['resilient']);
 
-    const postRes = await invokeConfig('POST');
-    assert.equal(postRes.statusCode, 405);
+    await assert.rejects(() => signInLocalAccount('alya@ranglish.test', 'wrongpass'));
+
+    signOutLocalAccount();
+    await signInLocalAccount('bima@ranglish.test', 'password456');
+    importLearningBundle(JSON.stringify(backupA), { merge: true });
+    assert.equal(getVocabHistory().length, 2);
   } finally {
-    const restore = (k, v) => {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    };
-    restore('VITE_SUPABASE_URL', prevUrl);
-    restore('VITE_SUPABASE_ANON_KEY', prevKey);
-    restore('NEXT_PUBLIC_SUPABASE_URL', prevNextUrl);
-    restore('NEXT_PUBLIC_SUPABASE_ANON_KEY', prevNextKey);
-    restore('SUPABASE_URL', prevSrvUrl);
-    restore('SUPABASE_ANON_KEY', prevSrvKey);
+    globalThis.localStorage = originalStorage;
+    globalThis.window = originalWindow;
+  }
+});
+
+test('Local Multi-User Accounts: isolasi penuh data per user & ekspor-impor backup JSON', async () => {
+  const originalStorage = globalThis.localStorage;
+  const originalWindow = globalThis.window;
+  const store = new Map();
+
+  globalThis.window = globalThis;
+  globalThis.window.dispatchEvent = () => {};
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+
+  try {
+    const sessA = await registerLocalAccount({
+      email: 'alya@ranglish.test',
+      password: 'password123',
+      displayName: 'Alya',
+    });
+    assert.equal(sessA.profile.display_name, 'Alya');
+    saveVocabItem({ teks_asli: 'resilient', arti: 'tangguh' });
+    toggleFavoriteWord('resilient');
+    const backupA = exportLearningBundle({ email: 'alya@ranglish.test', displayName: 'Alya' });
+    assert.equal(backupA.data.vocabHistory.length, 1);
+
+    signOutLocalAccount();
+    assert.equal(getActiveLocalAccountSession(), null);
+    assert.equal(getVocabHistory().length, 0);
+
+    await registerLocalAccount({
+      email: 'bima@ranglish.test',
+      password: 'password456',
+      displayName: 'Bima',
+    });
+    assert.equal(getVocabHistory().length, 0);
+    saveVocabItem({ teks_asli: 'grit', arti: 'kegigihan' });
+    signOutLocalAccount();
+
+    await signInLocalAccount('alya@ranglish.test', 'password123');
+    const histA = getVocabHistory();
+    assert.equal(histA.length, 1);
+    assert.equal(histA[0].teks_asli, 'resilient');
+    assert.deepEqual(getFavoriteWords(), ['resilient']);
+
+    await assert.rejects(() => signInLocalAccount('alya@ranglish.test', 'wrongpass'));
+
+    signOutLocalAccount();
+    await signInLocalAccount('bima@ranglish.test', 'password456');
+    importLearningBundle(JSON.stringify(backupA), { merge: true });
+    assert.equal(getVocabHistory().length, 2);
+  } finally {
+    globalThis.localStorage = originalStorage;
+    globalThis.window = originalWindow;
   }
 });

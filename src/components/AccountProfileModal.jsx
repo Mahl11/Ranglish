@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -17,6 +17,8 @@ import {
   Clock,
   ArrowRight,
   Loader2,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -82,17 +84,22 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
   const {
     user,
     profile,
+    authMode,
     isAdmin,
     isAuthenticated,
     syncStatus,
     syncError,
     lastSyncedAt,
     refreshSync,
+    exportUserBackup,
+    importUserBackup,
     signOut,
   } = useAuth();
 
   const [snapshot, setSnapshot] = useState(() => collectStatsSnapshot());
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [backupMsg, setBackupMsg] = useState(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -146,6 +153,41 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
     onClose?.();
   };
 
+  const handleExportBackup = () => {
+    try {
+      const bundle = exportUserBackup();
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName = (profile?.display_name || user?.email?.split('@')[0] || 'pelajar')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-');
+      a.href = url;
+      a.download = `ranglish-jejak-${safeName}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupMsg({ ok: true, text: 'Backup jejak belajar berhasil diunduh (.json).' });
+    } catch {
+      setBackupMsg({ ok: false, text: 'Gagal mengekspor file backup.' });
+    }
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      await importUserBackup(text);
+      setSnapshot(collectStatsSnapshot());
+      setBackupMsg({ ok: true, text: 'Jejak belajar dari backup berhasil digabungkan ke akunmu!' });
+    } catch (err) {
+      setBackupMsg({ ok: false, text: err?.message || 'File backup tidak valid.' });
+    }
+  };
+
   return createPortal(
     <div
       className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
@@ -194,15 +236,29 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
         </div>
 
         <div className="p-5 space-y-4">
-          {/* Cloud Sync Banner */}
-          {syncStatus === 'syncing' || isRefreshing ? (
+          {/* Cloud / Device Sync Banner */}
+          {authMode === 'local' ? (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold theme-text-main">
+                    Tersimpan Terpisah per Akun
+                  </p>
+                  <p className="text-[11px] theme-text-muted">
+                    Semua kosakata, favorit, latihan & chat aman tersimpan untuk akun ini.
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : syncStatus === 'syncing' || isRefreshing ? (
             <div className="p-3.5 rounded-2xl bg-[#5842f5]/10 border border-[#5842f5]/30 flex items-center gap-2.5">
               <Loader2 className="w-4 h-4 text-[#5842f5] animate-spin shrink-0" />
               <p className="text-xs font-bold theme-text-main">
                 Menyinkronkan riwayat belajar dengan cloud...
               </p>
             </div>
-          ) : syncStatus === 'error' ? (
+          ) : syncStatus === 'error' && isAdmin ? (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 space-y-2">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
@@ -214,9 +270,7 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                   </p>
                   <p className="text-[11.5px] theme-text-muted leading-relaxed">
                     {syncError === 'SCHEMA_MISSING'
-                      ? isAdmin
-                        ? 'Tabel user_vocab_history, user_practice_progress, atau user_learning_state belum terpasang di Supabase (404). Jalankan file supabase/schema_auth_roles.sql sekali di Supabase SQL Editor agar progresmu tersimpan lintas perangkat.'
-                        : 'Sinkronisasi cloud akun belum diaktifkan sepenuhnya oleh pengelola. Datamu tetap aman tersimpan di browser ini dan dapat disinkron ulang nanti.'
+                      ? 'Tabel user_vocab_history, user_practice_progress, atau user_learning_state belum terpasang di Supabase (404). Jalankan file supabase/schema_auth_roles.sql sekali di Supabase SQL Editor agar progresmu tersimpan lintas perangkat.'
                       : 'Koneksi ke server akun terganggu sementara. Datamu tetap aman tersimpan di browser ini dan bisa disinkron ulang kapan saja.'}
                   </p>
                 </div>
@@ -228,6 +282,29 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Coba Sinkron Ulang</span>
+              </button>
+            </div>
+          ) : syncStatus === 'error' ? (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold theme-text-main">
+                    Riwayat Tersimpan Aman di Perangkat
+                  </p>
+                  <p className="text-[11px] theme-text-muted">
+                    Akun aktif terisolasi rapi · backup JSON tersedia kapan saja
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                title="Sinkronkan ulang"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl theme-bg-card border theme-border text-[11px] font-bold theme-text-main hover:border-[#5842f5]/40 transition cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Sync</span>
               </button>
             </div>
           ) : (
@@ -385,6 +462,54 @@ export default function AccountProfileModal({ isOpen, onClose, onNavigateTab }) 
                   </li>
                 ))}
               </ul>
+            )}
+          </div>
+
+          {/* Backup Export / Import */}
+          <div className="rounded-2xl theme-bg-subtle border theme-border p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold theme-text-main">
+                  Cadangan Jejak Belajar (.json)
+                </p>
+                <p className="text-[11px] theme-text-muted">
+                  Pindahkan seluruh riwayat ke HP/laptop lain dengan 1 klik
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl theme-bg-card border theme-border hover:border-[#5842f5]/40 text-[11px] font-bold theme-text-main transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#5842f5]" />
+                  <span>Unduh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl theme-bg-card border theme-border hover:border-[#5842f5]/40 text-[11px] font-bold theme-text-main transition cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Pulihkan</span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </div>
+            </div>
+            {backupMsg && (
+              <p
+                className={`text-[11px] font-bold ${
+                  backupMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+                }`}
+              >
+                {backupMsg.text}
+              </p>
             )}
           </div>
 

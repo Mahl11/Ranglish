@@ -64,13 +64,40 @@ export async function initSupabaseRuntime() {
           return true;
         }
       } catch {
-        // Silent fallback to guest mode when backend config endpoint is unavailable
+        // Silent fallback to guest/local account mode when backend config endpoint is unavailable
       }
       return false;
     })();
   }
 
   return runtimeConfigPromise;
+}
+
+/**
+ * Checks which OAuth/auth providers are actually enabled on Supabase so disabled buttons are never shown.
+ */
+export async function fetchSupabaseAuthCapabilities() {
+  if (!isSupabaseConfigured()) {
+    return { emailEnabled: false, googleEnabled: false };
+  }
+  try {
+    const res = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+      headers: {
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+      },
+    });
+    if (!res.ok) {
+      return { emailEnabled: true, googleEnabled: false };
+    }
+    const data = await res.json().catch(() => null);
+    return {
+      emailEnabled: data?.external?.email !== false,
+      googleEnabled: Boolean(data?.external?.google),
+    };
+  } catch {
+    return { emailEnabled: true, googleEnabled: false };
+  }
 }
 
 /**
