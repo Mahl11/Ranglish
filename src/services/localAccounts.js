@@ -24,6 +24,11 @@ import {
   mergeVocabMasteryMaps,
   mergeChatSessionMaps,
 } from './userSync.js';
+import {
+  getSavedArticles,
+  replaceArticleLibrary,
+  mergeArticleLists,
+} from './articleService.js';
 
 const LOCAL_ACCOUNTS_KEY = 'ranglish_local_accounts_v1';
 const LOCAL_ACTIVE_SESSION_KEY = 'ranglish_local_active_session_v1';
@@ -96,6 +101,7 @@ export function collectCurrentLearningSnapshot() {
     practiceProgress: getPracticeProgress(),
     chatSessions: getAllChatSessions() || {},
     drawerChats: getAllMayaDrawerChats() || {},
+    articleLibrary: getSavedArticles() || [],
   };
 }
 
@@ -142,12 +148,19 @@ export function applyLearningSnapshot(snapshot, { mergeWithCurrent = false, sour
     ? incoming.drawerChats
     : {};
 
+  const nextArticles = mergeWithCurrent
+    ? mergeArticleLists(current.articleLibrary, incoming.articleLibrary || [])
+    : Array.isArray(incoming.articleLibrary)
+    ? incoming.articleLibrary
+    : [];
+
   replaceVocabHistory(nextHistory);
   replaceVocabFavorites(nextFavorites, source);
   replaceVocabMasteryMap(nextMastery, source);
   replacePracticeProgress(nextPractice);
   replaceAllChatSessions(nextChats, source);
   replaceAllMayaDrawerChats(nextDrawerChats, source);
+  replaceArticleLibrary(nextArticles, source);
 
   return {
     vocabHistory: nextHistory,
@@ -156,6 +169,7 @@ export function applyLearningSnapshot(snapshot, { mergeWithCurrent = false, sour
     practiceProgress: nextPractice,
     chatSessions: nextChats,
     drawerChats: nextDrawerChats,
+    articleLibrary: nextArticles,
   };
 }
 
@@ -167,6 +181,7 @@ export function clearWorkingLearningState(source = 'cloud_sync') {
   replaceVocabMasteryMap({}, source);
   replaceAllChatSessions({}, source);
   replaceAllMayaDrawerChats({}, source);
+  replaceArticleLibrary([], source);
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem('ranglish_last_search');
@@ -212,7 +227,8 @@ export function importLearningBundle(rawInput, { merge = true } = {}) {
     (!Array.isArray(payload.vocabHistory) &&
       !payload.practiceProgress &&
       !payload.chatSessions &&
-      !Array.isArray(payload.favorites))
+      !Array.isArray(payload.favorites) &&
+      !Array.isArray(payload.articleLibrary))
   ) {
     throw new Error('Format file backup Ranglish tidak valid.');
   }

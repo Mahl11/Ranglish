@@ -186,7 +186,10 @@ export const recordLevelAttempt = (levelId, score, totalQuestions = 5) => {
 export const getPrepCompletedCount = (progress = getPracticeProgress()) => {
   const prep = progress?.prep || {};
   return Object.entries(prep).filter(
-    ([key, entry]) => !key.startsWith('crit:') && Boolean(entry?.completed)
+    ([key, entry]) =>
+      !key.startsWith('crit:') &&
+      !key.startsWith('article:') &&
+      Boolean(entry?.completed)
   ).length;
 };
 
@@ -198,6 +201,13 @@ export const getCritiqueCompletedCount = (progress = getPracticeProgress()) => {
       !key.startsWith('crit:custom:') &&
       key !== 'crit:custom-topic' &&
       Boolean(entry?.completed)
+  ).length;
+};
+
+export const getArticleCompletedCount = (progress = getPracticeProgress()) => {
+  const prep = progress?.prep || {};
+  return Object.entries(prep).filter(
+    ([key, entry]) => key.startsWith('article:') && Boolean(entry?.completed)
   ).length;
 };
 
@@ -286,6 +296,42 @@ export const recordSpeakingRating = (levelId, rating) => {
         ...prev,
         speakingRating: rating,
         speakingCompletedAt: new Date().toISOString(),
+      },
+    },
+  };
+
+  savePracticeProgress(updated);
+  return updated;
+};
+
+/**
+ * Records an Academic Article Quiz attempt under 'article:' namespace & updates daily streak.
+ */
+export const recordArticleQuizAttempt = (articleId, { title = '', score = 0, totalQuestions = 6 } = {}) => {
+  if (!articleId) return getPracticeProgress();
+  const current = getPracticeProgress();
+  const rawKey = String(articleId);
+  const key = rawKey.startsWith('article:') ? rawKey : `article:${rawKey}`;
+  const prev = current.prep?.[key] || {};
+  const clampedScore = Math.max(0, Math.min(totalQuestions, Number(score) || 0));
+  const passedNow = clampedScore >= Math.ceil(totalQuestions * 0.5);
+  const streakUpdate = computeNextStreak(current);
+
+  const updated = {
+    ...current,
+    ...streakUpdate,
+    prep: {
+      ...(current.prep || {}),
+      [key]: {
+        ...prev,
+        mode: 'article_quiz',
+        title: title || prev.title || 'Artikel Akademik',
+        bestScore: Math.max(Number(prev.bestScore || 0), clampedScore),
+        lastScore: clampedScore,
+        totalQuestions,
+        attempts: (Number(prev.attempts || 0)) + 1,
+        completed: Boolean(prev.completed || passedNow),
+        updatedAt: new Date().toISOString(),
       },
     },
   };

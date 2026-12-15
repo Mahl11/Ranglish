@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BookOpen, Map as MapIcon } from 'lucide-react';
+import { BookOpen, Map as MapIcon, FileText } from 'lucide-react';
 import { PRACTICE_STAGES, PRACTICE_LEVELS } from '../../data/practiceLevels';
 import {
   getPracticeProgress,
@@ -17,6 +17,7 @@ import IslandWorldMap from './IslandWorldMap';
 import LessonCard from './LessonCard';
 import QuizEngine from './QuizEngine';
 import LevelResult from './LevelResult';
+import ArticleLab from './ArticleLab';
 
 function getValidSavedQuizSession() {
   const saved = getActiveQuizSession();
@@ -144,15 +145,18 @@ export default function PracticeHub() {
             Program Latihan
           </h1>
           <p className="text-xs sm:text-sm theme-text-muted font-medium mt-0.5">
-            Baca materi singkat, taklukkan 5 soal multi-skill, dan latih speaking 40 detik setiap hari.
+            Baca materi singkat, bedah artikel akademik, dan taklukkan kuis multi-skill setiap hari.
           </p>
         </div>
 
-        <div className="inline-flex items-center p-1 rounded-full theme-bg-subtle border theme-border shrink-0">
+        <div className="inline-flex flex-wrap items-center p-1 rounded-2xl sm:rounded-full theme-bg-subtle border theme-border shrink-0 gap-0.5">
           <button
             type="button"
             onClick={() => {
-              if (viewMode !== 'study') playSfx('click');
+              if (viewMode !== 'study') {
+                stopSpeech();
+                playSfx('click');
+              }
               setViewMode('study');
             }}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
@@ -168,7 +172,10 @@ export default function PracticeHub() {
           <button
             type="button"
             onClick={() => {
-              if (viewMode !== 'world') playSfx('click');
+              if (viewMode !== 'world') {
+                stopSpeech();
+                playSfx('click');
+              }
               setViewMode('world');
             }}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
@@ -180,10 +187,31 @@ export default function PracticeHub() {
             <MapIcon className="w-3.5 h-3.5" />
             <span>Peta 10 Pulau</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (viewMode !== 'article') {
+                stopSpeech();
+                playSfx('click');
+              }
+              setViewMode('article');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition cursor-pointer ${
+              viewMode === 'article'
+                ? 'bg-[#5842f5] text-white shadow-xs'
+                : 'theme-text-muted hover:theme-text-main'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Bedah Artikel</span>
+          </button>
         </div>
       </div>
 
-      {viewMode === 'world' ? (
+      {viewMode === 'article' ? (
+        <ArticleLab />
+      ) : viewMode === 'world' ? (
         <IslandWorldMap
           stages={PRACTICE_STAGES}
           levels={PRACTICE_LEVELS}

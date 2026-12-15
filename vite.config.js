@@ -1,141 +1,87 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-// Local development middleware plugin to execute api/lookup.js during 'npm run dev'
+async function proxyJsonApiHandler(req, res, modulePath, label) {
+  try {
+    const env = loadEnv("", process.cwd(), "");
+    process.env.GEMINI_API_KEY =
+      process.env.GEMINI_API_KEY ||
+      env.GEMINI_API_KEY ||
+      env.VITE_GEMINI_API_KEY;
+    process.env.GROQ_API_KEY =
+      process.env.GROQ_API_KEY ||
+      env.GROQ_API_KEY ||
+      env.VITE_GROQ_API_KEY;
+    process.env.OPENROUTER_API_KEY =
+      process.env.OPENROUTER_API_KEY ||
+      env.OPENROUTER_API_KEY ||
+      env.VITE_OPENROUTER_API_KEY;
+
+    let bodyStr = "";
+    req.on("data", (chunk) => {
+      bodyStr += chunk;
+    });
+    req.on("end", async () => {
+      try {
+        req.body = bodyStr ? JSON.parse(bodyStr) : {};
+      } catch {
+        req.body = {};
+      }
+
+      const mockRes = {
+        statusCode: 200,
+        headers: {},
+        setHeader(k, v) {
+          res.setHeader(k, v);
+        },
+        status(code) {
+          this.statusCode = code;
+          return this;
+        },
+        json(data) {
+          res.statusCode = this.statusCode;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify(data));
+        },
+        end(body = "") {
+          res.statusCode = this.statusCode;
+          res.end(body);
+        },
+      };
+
+      try {
+        const { default: apiHandler } = await import(modulePath);
+        await apiHandler(req, mockRes);
+      } catch (innerErr) {
+        console.error(`${label} handler error:`, innerErr);
+        mockRes.status(500).json({ error: innerErr.message });
+      }
+    });
+  } catch (err) {
+    console.error(`${label} proxy error:`, err);
+    res.statusCode = 500;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ error: err.message }));
+  }
+}
+
+// Local development middleware plugin to execute api/* during 'npm run dev'
 function devApiPlugin() {
   return {
     name: "dev-api-lookup",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         if (req.url?.startsWith("/api/lookup")) {
-          try {
-            const env = loadEnv("", process.cwd(), "");
-            process.env.GEMINI_API_KEY =
-              process.env.GEMINI_API_KEY ||
-              env.GEMINI_API_KEY ||
-              env.VITE_GEMINI_API_KEY;
-            process.env.GROQ_API_KEY =
-              process.env.GROQ_API_KEY ||
-              env.GROQ_API_KEY ||
-              env.VITE_GROQ_API_KEY;
-            process.env.OPENROUTER_API_KEY =
-              process.env.OPENROUTER_API_KEY ||
-              env.OPENROUTER_API_KEY ||
-              env.VITE_OPENROUTER_API_KEY;
-
-            let bodyStr = "";
-            req.on("data", (chunk) => {
-              bodyStr += chunk;
-            });
-            req.on("end", async () => {
-              try {
-                req.body = bodyStr ? JSON.parse(bodyStr) : {};
-              } catch {
-                req.body = {};
-              }
-
-              const mockRes = {
-                statusCode: 200,
-                headers: {},
-                setHeader(k, v) {
-                  res.setHeader(k, v);
-                },
-                status(code) {
-                  this.statusCode = code;
-                  return this;
-                },
-                json(data) {
-                  res.statusCode = this.statusCode;
-                  res.setHeader("Content-Type", "application/json");
-                  res.end(JSON.stringify(data));
-                },
-                end(body = "") {
-                  res.statusCode = this.statusCode;
-                  res.end(body);
-                },
-              };
-
-              try {
-                const { default: handler } = await import("./api/lookup.js");
-                await handler(req, mockRes);
-              } catch (innerErr) {
-                console.error("Dev API handler error:", innerErr);
-                mockRes.status(500).json({ error: innerErr.message });
-              }
-            });
-            return;
-          } catch (err) {
-            console.error("Dev API proxy error:", err);
-            res.statusCode = 500;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: err.message }));
-            return;
-          }
+          await proxyJsonApiHandler(req, res, "./api/lookup.js", "Dev Lookup API");
+          return;
         }
         if (req.url?.startsWith("/api/chat")) {
-          try {
-            const env = loadEnv("", process.cwd(), "");
-            process.env.GEMINI_API_KEY =
-              process.env.GEMINI_API_KEY ||
-              env.GEMINI_API_KEY ||
-              env.VITE_GEMINI_API_KEY;
-            process.env.GROQ_API_KEY =
-              process.env.GROQ_API_KEY ||
-              env.GROQ_API_KEY ||
-              env.VITE_GROQ_API_KEY;
-            process.env.OPENROUTER_API_KEY =
-              process.env.OPENROUTER_API_KEY ||
-              env.OPENROUTER_API_KEY ||
-              env.VITE_OPENROUTER_API_KEY;
-
-            let bodyStr = "";
-            req.on("data", (chunk) => {
-              bodyStr += chunk;
-            });
-            req.on("end", async () => {
-              try {
-                req.body = bodyStr ? JSON.parse(bodyStr) : {};
-              } catch {
-                req.body = {};
-              }
-
-              const mockRes = {
-                statusCode: 200,
-                headers: {},
-                setHeader(k, v) {
-                  res.setHeader(k, v);
-                },
-                status(code) {
-                  this.statusCode = code;
-                  return this;
-                },
-                json(data) {
-                  res.statusCode = this.statusCode;
-                  res.setHeader("Content-Type", "application/json");
-                  res.end(JSON.stringify(data));
-                },
-                end(body = "") {
-                  res.statusCode = this.statusCode;
-                  res.end(body);
-                },
-              };
-
-              try {
-                const { default: chatHandler } = await import("./api/chat.js");
-                await chatHandler(req, mockRes);
-              } catch (innerErr) {
-                console.error("Dev Chat handler error:", innerErr);
-                mockRes.status(500).json({ error: innerErr.message });
-              }
-            });
-            return;
-          } catch (err) {
-            console.error("Dev Chat API proxy error:", err);
-            res.statusCode = 500;
-            res.setHeader("Content-Type", "application/json");
-            res.end(JSON.stringify({ error: err.message }));
-            return;
-          }
+          await proxyJsonApiHandler(req, res, "./api/chat.js", "Dev Chat API");
+          return;
+        }
+        if (req.url?.startsWith("/api/article")) {
+          await proxyJsonApiHandler(req, res, "./api/article.js", "Dev Article API");
+          return;
         }
         if (req.url?.startsWith("/api/config")) {
           try {

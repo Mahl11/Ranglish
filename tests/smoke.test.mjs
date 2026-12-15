@@ -29,11 +29,29 @@ import {
   clearActiveQuizSession,
   recordPrepPractice,
   recordCritiquePractice,
+  recordArticleQuizAttempt,
   getPrepCompletedCount,
   getCritiqueCompletedCount,
+  getArticleCompletedCount,
   getPracticeProgress,
   replacePracticeProgress,
 } from '../src/services/practiceStorage.js';
+import {
+  parseAcademicStructure,
+  buildCompactArticlePayload,
+  buildLocalFallbackAnalysis,
+  buildLocalFallbackQuiz,
+} from '../src/utils/articleParser.js';
+import { SAMPLE_ARTICLES } from '../src/data/sampleArticles.js';
+import articleHandler, {
+  mergeAiAnalysisWithParsed,
+  normalizeQuizPayload,
+} from '../api/article.js';
+import {
+  saveArticleRecord,
+  getSavedArticles,
+  deleteArticleRecord,
+} from '../src/services/articleService.js';
 import {
   mergePracticeObjects,
   mergeVocabHistoryLists,
@@ -843,4 +861,238 @@ test('QuickVocab Anchoring: jendela Cari Vocab selalu muncul tepat dari kuadran 
   assert.equal(trPos.transformOrigin, 'top right');
   assert.equal(trPos.x, 1260 - 360);
   assert.equal(trPos.y, 20);
+});
+
+test('Bedah Artikel Parser: ekstrak Title, Abstract, Bagian atas-ke-bawah, dan tautan References [1] maupun APA', () => {
+  // 1. Sampel sitasi angka [1]..[4]
+  const sampleNumeric = parseAcademicStructure(SAMPLE_ARTICLES[0].text);
+  assert.equal(sampleNumeric.title, SAMPLE_ARTICLES[0].title);
+  assert.ok(sampleNumeric.abstract.includes('passive rereading'), 'Abstract must be extracted');
+  assert.equal(sampleNumeric.sections.length, 4);
+  assert.equal(sampleNumeric.sections[0].heading, '1. Introduction');
+  assert.equal(sampleNumeric.sections[3].heading, '4. Conclusion');
+  assert.equal(sampleNumeric.references.length, 4);
+  assert.equal(sampleNumeric.citationStyle, 'numbered');
+  assert.ok(
+    sampleNumeric.references[1].authorsYear.includes('Roediger'),
+    'Reference #2 author/year detected'
+  );
+  assert.ok(
+    sampleNumeric.references[1].usedInHeadings.some((h) => h.includes('Introduction')),
+    'In-text [2] in Introduction must link back to Reference #2'
+  );
+
+  // 2. Sampel sitasi APA (Author, Year)
+  const sampleApa = parseAcademicStructure(SAMPLE_ARTICLES[1].text);
+  assert.equal(sampleApa.title, SAMPLE_ARTICLES[1].title);
+  assert.ok(sampleApa.abstract.includes('Automated writing assistants'));
+  assert.equal(sampleApa.references.length, 4);
+  assert.equal(sampleApa.citationStyle, 'author_year');
+  const hylandRef = sampleApa.references.find((r) => r.raw.includes('Hyland'));
+  assert.ok(hylandRef && hylandRef.usedInHeadings.length >= 1, 'APA (Hyland, 2022) must cross-link');
+
+  const localAnalysis = buildLocalFallbackAnalysis(sampleNumeric, false);
+  const localQuiz = buildLocalFallbackQuiz(sampleNumeric, localAnalysis);
+  assert.ok(localAnalysis.sections.length === 4);
+  assert.ok(localQuiz.questions.length >= 4);
+});
+
+test('Bedah Artikel Payload & AI Merge: jaga Abstract/References pada naskah panjang, merge JSON AI, & tolak input terlalu pendek', async () => {
+  const longFiller = Array.from({ length: 120 }, (_, i) =>
+    `Sentence ${i + 1} discusses longitudinal empirical observation in bilingual academic comprehension across semester cohorts.`
+  ).join(' ');
+  const hugeArticle = `${SAMPLE_ARTICLES[0].title}
+
+Abstract
+This long paper studies structural scaffolds for reading dense journals effectively.
+
+1. Introduction
+${longFiller} [1]
+
+4. Conclusion
+Structured guides aid comprehension [2].
+
+References
+[1] Alpha, A. (2021). Academic Scaffolding. Journal of Reading.
+[2] Beta, B. (2022). Comprehension Maps. Cognitive Press.`;
+
+  const parsedLong = parseAcademicStructure(hugeArticle);
+  const { compactText, wasTrimmed } = buildCompactArticlePayload(parsedLong, 4000);
+  assert.equal(wasTrimmed, true);
+  assert.ok(compactText.length <= 4000);
+  assert.ok(compactText.includes('ABSTRACT:'), 'Must preserve Abstract when trimming');
+  assert.ok(compactText.includes('REFERENCES:'), 'Must preserve References when trimming');
+
+  // Verify AI analysis merge keeps parsed sections & references anchored
+  const baseParsed = parseAcademicStructure(SAMPLE_ARTICLES[0].text);
+  const baseFallback = buildLocalFallbackAnalysis(baseParsed, false);
+  const merged = mergeAiAnalysisWithParsed(
+    {
+      overview: {
+        topicBadge: 'Kognitif Membaca',
+        whatIsItAbout: 'Penelitian tentang peta struktur dan retrieval quiz.',
+        mainThesis: 'Guided mapping + retrieval improves academic comprehension.',
+      },
+      sections: [
+        {
+          id: 'sec_1',
+          roleLabel: 'Pendahuluan',
+          mainIdeaId: 'Membaca pasif memberi ilusi paham.',
+          mainIdeaEn: 'Passive rereading yields weak recall.',
+          supportingDetails: ['Pembaca L2 perlu membedakan tesis dan bukti.'],
+          citationsUsed: [{ marker: '[2]', role: 'Mendukung argumen kelemahan rereading pasif.' }],
+          keyVocab: [{ word: 'illusion of competence', meaningId: 'ilusi merasa sudah paham' }],
+        },
+      ],
+      referencePurposes: [{ index: 1, purposeSummary: 'Rujukan eksperimen retrieval practice.' }],
+    },
+    baseParsed,
+    baseFallback
+  );
+  assert.equal(merged.sourceMode, 'ai');
+  assert.equal(merged.sections[0].mainIdeaId, 'Membaca pasif memberi ilusi paham.');
+  assert.equal(merged.sections[0].citationsUsed[1].role, 'Mendukung argumen kelemahan rereading pasif.');
+  assert.equal(merged.referencesAnalysis.items[1].purposeSummary, 'Rujukan eksperimen retrieval practice.');
+
+  const normalizedQuiz = normalizeQuizPayload(
+    {
+      questions: [
+        {
+          id: 'q1',
+          type: 'main_idea',
+          typeLabel: 'Ide Utama',
+          sectionRef: 'Abstract',
+          prompt: 'What is the main focus?',
+          options: [
+            { key: 'A', text: 'Structural mapping and quizzes' },
+            { key: 'B', text: 'Cooking recipes' },
+            { key: 'C', text: 'Sports training' },
+            { key: 'D', text: 'Financial taxes' },
+          ],
+          correctKey: 'A',
+          explanation: 'Dinyatakan di Abstract.',
+        },
+        {
+          id: 'q2',
+          type: 'reference_tracking',
+          typeLabel: 'Referensi',
+          sectionRef: '1. Introduction',
+          prompt: 'Which citation supports passive rereading limits?',
+          options: [
+            { key: 'A', text: 'Roediger & Karpicke [2]' },
+            { key: 'B', text: 'Unknown [99]' },
+            { key: 'C', text: 'Sports [88]' },
+            { key: 'D', text: 'Cooking [77]' },
+          ],
+          correctKey: 'A',
+          explanation: 'Merujuk ke [2].',
+        },
+        {
+          id: 'q3',
+          type: 'tfng',
+          typeLabel: 'Fakta Teks',
+          sectionRef: '2. Method',
+          prompt: 'Participants read four papers per week.',
+          options: [
+            { key: 'A', text: 'False (only two per week)' },
+            { key: 'B', text: 'True' },
+            { key: 'C', text: 'Not Given' },
+            { key: 'D', text: 'Unrelated' },
+          ],
+          correctKey: 'A',
+          explanation: 'Teks menyebut two peer-reviewed papers per week.',
+        },
+        {
+          id: 'q4',
+          type: 'summary_conclusion',
+          typeLabel: 'Simpulan',
+          sectionRef: '4. Conclusion',
+          prompt: 'What should digital companions preserve?',
+          options: [
+            { key: 'A', text: 'Top-to-bottom visibility from Abstract to References' },
+            { key: 'B', text: 'Only title pages' },
+            { key: 'C', text: 'Hidden bibliographies' },
+            { key: 'D', text: 'Audio-only transcripts' },
+          ],
+          correctKey: 'A',
+          explanation: 'Tertulis di bagian Conclusion.',
+        },
+      ],
+    },
+    buildLocalFallbackQuiz(baseParsed)
+  );
+  assert.equal(normalizedQuiz.sourceMode, 'ai');
+  assert.equal(normalizedQuiz.questions.length, 4);
+
+  // Guard 400 on short text
+  let statusCode = 0;
+  let payloadOut = null;
+  await articleHandler(
+    { method: 'POST', body: { action: 'analyze', text: 'Too short.' }, headers: {}, socket: {} },
+    {
+      setHeader() {},
+      status(c) { statusCode = c; return this; },
+      json(d) { payloadOut = d; },
+      end() {},
+    }
+  );
+  assert.equal(statusCode, 400);
+  assert.ok(payloadOut?.error);
+});
+
+test('Bedah Artikel Storage & Isolasi: recordArticleQuizAttempt tidak mengotori skor PREP/C-P-C-S & terbawa backup JSON', () => {
+  const ls = new Map();
+  const ss = new Map();
+  const originalLocal = globalThis.localStorage;
+  const originalSession = globalThis.sessionStorage;
+  const originalWin = globalThis.window;
+
+  globalThis.window = { dispatchEvent: () => true };
+  globalThis.localStorage = {
+    getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+    setItem: (k, v) => ls.set(k, String(v)),
+    removeItem: (k) => ls.delete(k),
+  };
+  globalThis.sessionStorage = {
+    getItem: (k) => (ss.has(k) ? ss.get(k) : null),
+    setItem: (k, v) => ss.set(k, String(v)),
+    removeItem: (k) => ss.delete(k),
+  };
+
+  try {
+    replacePracticeProgress({ levels: {}, prep: {}, streak: 0, lastActiveDate: null });
+    recordArticleQuizAttempt('sample_retrieval_reading', {
+      title: SAMPLE_ARTICLES[0].title,
+      score: 5,
+      totalQuestions: 6,
+    });
+    assert.equal(getArticleCompletedCount(), 1);
+    assert.equal(getPrepCompletedCount(), 0, 'PREP count must ignore article:*');
+    assert.equal(getCritiqueCompletedCount(), 0, 'Critique count must ignore article:*');
+    assert.ok(getPracticeProgress().streak >= 1, 'Article quiz should increment daily streak');
+
+    saveArticleRecord({
+      id: 'sample_retrieval_reading',
+      title: SAMPLE_ARTICLES[0].title,
+      rawText: SAMPLE_ARTICLES[0].text,
+      analysis: { sections: [{ id: 'sec_1', heading: '1. Introduction' }] },
+      bestScore: 5,
+      bestTotal: 6,
+    });
+    assert.equal(getSavedArticles().length, 1);
+
+    const bundle = exportLearningBundle({ email: 'reader@test.com', displayName: 'Reader' });
+    assert.equal(bundle.data.articleLibrary.length, 1);
+
+    deleteArticleRecord('sample_retrieval_reading');
+    assert.equal(getSavedArticles().length, 0);
+
+    importLearningBundle(JSON.stringify(bundle), { merge: true });
+    assert.equal(getSavedArticles().length, 1);
+    assert.equal(getSavedArticles()[0].bestScore, 5);
+  } finally {
+    globalThis.localStorage = originalLocal;
+    globalThis.sessionStorage = originalSession;
+    globalThis.window = originalWin;
+  }
 });
