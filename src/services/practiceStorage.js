@@ -193,7 +193,11 @@ export const getPrepCompletedCount = (progress = getPracticeProgress()) => {
 export const getCritiqueCompletedCount = (progress = getPracticeProgress()) => {
   const prep = progress?.prep || {};
   return Object.entries(prep).filter(
-    ([key, entry]) => key.startsWith('crit:') && Boolean(entry?.completed)
+    ([key, entry]) =>
+      key.startsWith('crit:') &&
+      !key.startsWith('crit:custom:') &&
+      key !== 'crit:custom-topic' &&
+      Boolean(entry?.completed)
   ).length;
 };
 
@@ -204,7 +208,8 @@ export const recordPrepPractice = (statementId, { stance, speakingRating } = {})
   const current = getPracticeProgress();
   const key = String(statementId);
   const prev = current.prep?.[key] || {};
-  const streakUpdate = computeNextStreak(current);
+  const isSkippedOnly = speakingRating === 'skipped';
+  const streakUpdate = isSkippedOnly ? {} : computeNextStreak(current);
 
   const { draft: _removedDraft, ...cleanPrev } = prev;
 
@@ -217,7 +222,7 @@ export const recordPrepPractice = (statementId, { stance, speakingRating } = {})
         ...cleanPrev,
         stance: stance ?? cleanPrev.stance ?? 'agree',
         speakingRating: speakingRating ?? cleanPrev.speakingRating ?? null,
-        completed: true,
+        completed: isSkippedOnly ? Boolean(cleanPrev.completed) : true,
         updatedAt: new Date().toISOString(),
       },
     },
@@ -235,7 +240,8 @@ export const recordCritiquePractice = (caseId, { tone, speakingRating } = {}) =>
   const rawKey = String(caseId);
   const key = rawKey.startsWith('crit:') ? rawKey : `crit:${rawKey}`;
   const prev = current.prep?.[key] || {};
-  const streakUpdate = computeNextStreak(current);
+  const isSkippedOnly = speakingRating === 'skipped';
+  const streakUpdate = isSkippedOnly ? {} : computeNextStreak(current);
 
   const updated = {
     ...current,
@@ -247,7 +253,7 @@ export const recordCritiquePractice = (caseId, { tone, speakingRating } = {}) =>
         mode: 'cpcs',
         tone: tone ?? prev.tone ?? 'balanced',
         speakingRating: speakingRating ?? prev.speakingRating ?? null,
-        completed: true,
+        completed: isSkippedOnly ? Boolean(prev.completed) : true,
         updatedAt: new Date().toISOString(),
       },
     },
@@ -269,9 +275,11 @@ export const recordSpeakingRating = (levelId, rating) => {
     passed: false,
     attempts: 0,
   };
+  const streakUpdate = rating && rating !== 'skipped' ? computeNextStreak(current) : {};
 
   const updated = {
     ...current,
+    ...streakUpdate,
     levels: {
       ...current.levels,
       [key]: {

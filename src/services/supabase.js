@@ -30,18 +30,39 @@ export async function searchCloudVocab(word) {
   if (!supabase || !word) return null;
   try {
     const clean = word.toLowerCase().trim();
-    const { data, error } = await supabase
+    if (!clean || /^__.*__$/.test(clean)) return null;
+
+    const { data: rows, error } = await supabase
       .from('vocab_bank')
       .select('*')
       .ilike('word', clean)
-      .maybeSingle();
+      .limit(5);
 
     if (error) {
       console.warn('[Supabase Cloud] Search warning:', error.message);
       return null;
     }
 
-    if (data) {
+    if (Array.isArray(rows) && rows.length > 0) {
+      // Pick best row: prefer valid Indonesian arti (not raw echo) and populated penggunaan
+      const validRows = rows.filter((r) => {
+        const w = String(r?.word || '').trim().toLowerCase();
+        const a = String(r?.arti || '').trim();
+        if (!w || !a || /^__.*__$/.test(w)) return false;
+        if (w === 'compare' && a.toLowerCase() === 'comparison') return false;
+        if (w === 'floor' && a === 'FLOOR') return false;
+        if (/AI lagi error|Maaf ya, saya tidak|thinking process/i.test(a)) return false;
+        return true;
+      });
+      if (validRows.length === 0) return null;
+
+      validRows.sort((a, b) => {
+        const lenA = Array.isArray(a.penggunaan) ? a.penggunaan.length : 0;
+        const lenB = Array.isArray(b.penggunaan) ? b.penggunaan.length : 0;
+        return lenB - lenA;
+      });
+      const data = validRows[0];
+
       // Increment search_count via RPC SECURITY DEFINER (aman untuk non-admin)
       supabase
         .rpc('increment_vocab_search_count', { target_word: data.word })
@@ -91,6 +112,19 @@ export async function saveWordToCloud(vocabData) {
       .upsert(payload, { onConflict: 'word', ignoreDuplicates: true });
 
     if (error) {
+      if (/no unique or exclusion constraint/i.test(error.message || '')) {
+        const { data: existingRows } = await supabase
+          .from('vocab_bank')
+          .select('id')
+          .ilike('word', word)
+          .limit(1);
+        if (!Array.isArray(existingRows) || existingRows.length === 0) {
+          const { error: insertErr } = await supabase.from('vocab_bank').insert(payload);
+          if (!insertErr) return true;
+        } else {
+          return true;
+        }
+      }
       console.warn('[Supabase Cloud] Upsert failed:', error.message);
       return false;
     }

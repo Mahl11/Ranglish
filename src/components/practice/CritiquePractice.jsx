@@ -70,7 +70,12 @@ export default function CritiquePractice({ progress, onProgressUpdated }) {
 
   const activeCase =
     CRITIQUE_CASES.find((c) => c.id === selectedId) || CRITIQUE_CASES[0];
-  const progressKeyId = isCustomMode ? 'custom-topic' : activeCase.id;
+  const customSlug = customTitle
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'untitled';
+  const progressKeyId = isCustomMode ? `custom:${customSlug}` : activeCase.id;
   const savedEntry = progress?.prep?.[`crit:${progressKeyId}`];
 
   const [tone, setTone] = useState(() => savedEntry?.tone || 'balanced');
@@ -161,6 +166,8 @@ export default function CritiquePractice({ progress, onProgressUpdated }) {
   };
 
   const handleSelectCategory = (cat) => {
+    clearRollTimers();
+    setIsRolling(false);
     setIsCustomMode(false);
     setSelectedCategory(cat);
     const pool =
@@ -205,7 +212,7 @@ export default function CritiquePractice({ progress, onProgressUpdated }) {
 
   const effectiveVocab = isCustomMode
     ? CPCS_GUIDE.softeners.slice(0, 4).map((s) => ({
-        word: s.phrase.replace(/\.\.\./g, ''),
+        word: s.phrase.replace(/\s*\.\.\.\s*/g, ' ').trim(),
         meaning: s.meaning,
       }))
     : activeCase.usefulVocab;
@@ -237,6 +244,13 @@ Tolong evaluasi kritik user di atas dari sisi:
 Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, wajib isi correction.native_upgrade dengan versi lengkap yang natural & sopan beserta short_tip Bahasa Indonesia.`;
 
       const res = await sendChatMessage('maya', critiquePrompt, []);
+      if (res?.isFallbackError) {
+        setReviewError(
+          res?.reply || 'Kak Maya lagi sibuk sebentar — klik Minta Review Kak Maya lagi ya!'
+        );
+        return;
+      }
+
       const replyText =
         res?.reply ||
         'Solid critique ya! Your balance of praise and constructive suggestion already sounds thoughtful and clear.';
@@ -259,7 +273,7 @@ Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, waj
 
   const handleCopyUpgrade = (text) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch?.(() => {});
     setCopiedUpgrade(true);
     setTimeout(() => setCopiedUpgrade(false), 1800);
   };
@@ -686,8 +700,7 @@ Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, waj
               </div>
             </div>
 
-            {answerMode === 'write' ? (
-              <div className="space-y-3.5">
+            <div className={answerMode === 'write' ? 'space-y-3.5' : 'hidden'}>
                 <div className="space-y-1.5">
                   <p className="text-[10.5px] font-extrabold uppercase tracking-wider theme-text-faint">
                     Klik untuk sisipkan pembuka C-P-C-S &amp; kosakata bantuan:
@@ -697,7 +710,7 @@ Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, waj
                       <button
                         key={cue.key}
                         type="button"
-                        onClick={() => handleAppendSnippet(cue.phrase.replace(/\.\.\./g, ''))}
+                        onClick={() => handleAppendSnippet(cue.phrase.replace(/\s*\.\.\.\s*/g, ' '))}
                         className="px-2.5 py-1 rounded-full text-[11px] font-bold theme-bg-subtle hover:bg-[#5842f5]/12 border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer"
                       >
                         + [{cue.code}] {cue.phrase}
@@ -866,8 +879,7 @@ Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, waj
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="space-y-3">
+              <div className={answerMode === 'speak' ? 'space-y-3' : 'hidden'}>
                 {(mayaReview?.correction?.native_upgrade || typedAnswer.trim()) && (
                   <div className="p-3.5 rounded-2xl theme-bg-subtle border border-[#5842f5]/30 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -909,7 +921,6 @@ Jika ada bagian yang kurang diplomatis, terjemahan kaku, atau salah grammar, waj
                   }}
                 />
               </div>
-            )}
           </div>
 
           {/* Collapsible Model Answer (C-P-C-S) + Next Shuffle Button */}

@@ -11,7 +11,14 @@ import vocab1000 from '../data/vocab1000.json' with { type: 'json' };
 export { normalizePronounsToJaksel };
 
 // Specific words/patterns to recognize as unrecognized/gibberish queries
-const UNRECOGNIZED_WORDS = new Set(['whirl-winds', 'plowed', 'asdfghjkl']);
+const UNRECOGNIZED_WORDS = new Set(['whirl-winds', 'asdfghjkl']);
+const VALID_EN_ID_COGNATES = new Set([
+  'hotel', 'menu', 'radio', 'video', 'film', 'bus', 'museum', 'bank',
+  'taxi', 'sofa', 'agenda', 'campus', 'studio', 'internet', 'email', 'laptop',
+  'tablet', 'pasta', 'pizza', 'burger', 'salad', 'steak', 'yogurt', 'mango',
+  'festival', 'drama', 'genre', 'album', 'solo', 'duo', 'trio', 'piano',
+  'guitar', 'violin', 'robot', 'laser', 'radar', 'vitamin', 'protein', 'diet',
+]);
 
 /**
  * Fetch high-accuracy sentence translation using open endpoints with dual fallback.
@@ -869,20 +876,20 @@ export function regenerateAlternativeExample(rawText, cleanTranslation, tone, cl
   if (classifiedType === 'song') {
     pool = [
       `In everyday conversation, you can naturally use "${text}" when expressing how you feel. (Di obrolan sehari-hari, lu bisa wajar memakai "${text}" pas lagi ngungkapin perasaan lu.)`,
-      `Reflecting on that moment, he admitted: "${text}." (Merenungkan momen itu, dia mengakui: "${cleanTranslation}."`,
-      `When speaking from the heart, she whispered: "${text}." (Pas lagi ngomong dari lubuk hati terdalam, dia berbisik: "${cleanTranslation}."`,
+      `Reflecting on that moment, he admitted: "${text}." (Merenungkan momen itu, dia mengakui: "${cleanTranslation}".)`,
+      `When speaking from the heart, she whispered: "${text}." (Pas lagi ngomong dari lubuk hati terdalam, dia berbisik: "${cleanTranslation}".)`,
       `You can borrow this line directly: "${text}" to describe what you are going through. (Lu bisa langsung pinjam kalimat "${text}" buat melukiskan apa yang lagi lu alamin.)`,
-      `It captures that vulnerable feeling so well: "${text}." (Kalimat ini nangkep perasaan rapuh itu dengan pas: "${cleanTranslation}."`,
-      `Whenever you need words for that exact sentiment, just say: "${text}." (Tiap kali lu butuh kata-kata buat rasa itu, tinggal bilang: "${cleanTranslation}.")`,
+      `It captures that vulnerable feeling so well: "${text}." (Kalimat ini nangkep perasaan rapuh itu dengan pas: "${cleanTranslation}".)`,
+      `Whenever you need words for that exact sentiment, just say: "${text}." (Tiap kali lu butuh kata-kata buat rasa itu, tinggal bilang: "${cleanTranslation}".)`,
     ];
   } else if (classifiedType === 'movie') {
     pool = [
-      `In a memorable confrontation, the line hits hard: "${text}." (Di adegan konfrontasi yang membekas, dialog ini kena banget: "${cleanTranslation}."`,
-      `Delivering this line with calm intensity: "${text}." (Nyampein kalimat ini dengan ketegasan yang tenang: "${cleanTranslation}."`,
-      `Just like an iconic scene, you can declare: "${text}." (Persis adegan film legendaris, lu bisa tegasin: "${cleanTranslation}."`,
-      `When words need weight, this line says it all: "${text}." (Pas perkataan butuh bobot mendalam, kalimat ini udah cukup: "${cleanTranslation}."`,
-      `Spoken with quiet confidence: "${text}." (Diucapkan dengan rasa percaya diri yang tenang: "${cleanTranslation}."`,
-      `A classic, impactful line to remember: "${text}." (Kalimat klasik dan berbobot buat diinget: "${cleanTranslation}.")`,
+      `In a memorable confrontation, the line hits hard: "${text}." (Di adegan konfrontasi yang membekas, dialog ini kena banget: "${cleanTranslation}".)`,
+      `Delivering this line with calm intensity: "${text}." (Nyampein kalimat ini dengan ketegasan yang tenang: "${cleanTranslation}".)`,
+      `Just like an iconic scene, you can declare: "${text}." (Persis adegan film legendaris, lu bisa tegasin: "${cleanTranslation}".)`,
+      `When words need weight, this line says it all: "${text}." (Pas perkataan butuh bobot mendalam, kalimat ini udah cukup: "${cleanTranslation}".)`,
+      `Spoken with quiet confidence: "${text}." (Diucapkan dengan rasa percaya diri yang tenang: "${cleanTranslation}".)`,
+      `A classic, impactful line to remember: "${text}." (Kalimat klasik dan berbobot buat diinget: "${cleanTranslation}".)`,
     ];
   } else if (classifiedType === 'word' || wordCount === 1) {
     pool = getSingleWordExamplePool(lower, cleanTranslation);
@@ -1019,8 +1026,10 @@ export async function generateRichSentenceAnalysis(rawText, exampleCount = 1, op
   const myMemTranslation = normalizePronounsToJaksel(rawMyMem);
 
   // VALIDASI B2: Unrecognized words / Echo check / Gibberish
+  const isCognate = VALID_EN_ID_COGNATES.has(lower);
   const isMyMemEcho = myMemTranslation && myMemTranslation.toLowerCase().trim() === lower;
   const isEchoOrEmpty =
+    !isCognate &&
     (!cleanTranslationRaw ||
       cleanTranslationRaw.trim().length === 0 ||
       cleanTranslationRaw.toLowerCase().trim() === lower ||

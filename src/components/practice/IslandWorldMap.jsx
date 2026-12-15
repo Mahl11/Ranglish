@@ -32,7 +32,8 @@ export default function IslandWorldMap({
 
   const handleIslandClick = (stage, stageNumber, anyUnlocked) => {
     if (!anyUnlocked) {
-      const prevRangeEnd = (stageNumber - 1) * 5;
+      const rangeStart = stage?.levelRange?.[0];
+      const prevRangeEnd = rangeStart ? Math.max(1, rangeStart - 1) : (stageNumber - 1) * 5;
       setLockedHint(
         `Selesaikan Level ${prevRangeEnd} di Stage ${stageNumber - 1} dulu (min. 3 benar) untuk membuka Pulau Stage ${stageNumber}: ${stage.title}!`
       );
@@ -73,7 +74,7 @@ export default function IslandWorldMap({
 
         <div className="flex items-center gap-2 shrink-0">
           <span
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-700 border border-amber-500/30"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
             title="Daily Streak Latihan"
           >
             <Flame
@@ -100,7 +101,7 @@ export default function IslandWorldMap({
 
       {/* Locked Hint Toast */}
       {lockedHint && (
-        <div className="relative z-10 px-4 py-2.5 rounded-2xl practice-error-box text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in">
+        <div className="sticky top-2 z-20 px-4 py-2.5 rounded-2xl practice-error-box shadow-md text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in">
           <span>{lockedHint}</span>
           <button
             type="button"

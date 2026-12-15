@@ -44,7 +44,16 @@ export default function PracticeHub() {
 
   useEffect(() => {
     const syncProgress = () => {
-      setProgress(getPracticeProgress());
+      const nextProgress = getPracticeProgress();
+      setProgress(nextProgress);
+      setSelectedLevelId((prevId) => {
+        if (isLevelUnlocked(prevId, nextProgress)) return prevId;
+        clearActiveQuizSession();
+        setStageView('lesson');
+        setQuizAnswers([]);
+        setMobileShowCard(false);
+        return getNextUnlockedLevelId(nextProgress, PRACTICE_LEVELS.length);
+      });
     };
     window.addEventListener('ranglish_practice_changed', syncProgress);
     return () => {

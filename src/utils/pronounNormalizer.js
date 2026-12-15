@@ -79,15 +79,17 @@ export function normalizePronounsToJaksel(text) {
   s = s.replace(/\bengkau\b/gi, 'lu');
   s = s.replace(/\bkau\b/gi, 'lu');
 
-  // Trailing suffixes -mu and -ku on remaining words (e.g. ceritamu -> cerita lu)
-  s = s.replace(/\b([a-zA-Z]{3,})mu\b/gi, (match, p1) => {
-    const p1Low = p1.toLowerCase();
-    if (['ta', 'il', 'te', 'ra', 'le', 'jam'].includes(p1Low)) return match;
+  // Trailing suffixes -mu and -ku on remaining words (e.g. ceritamu -> cerita lu),
+  // excluding native Indonesian / loanwords naturally ending in -mu / -ku
+  const NATIVE_MU_WORDS = new Set(['tamu', 'ilmu', 'temu', 'ketemu', 'bertemu', 'ramu', 'meramu', 'lemu', 'jamu', 'komu', 'kamu']);
+  const NATIVE_KU_WORDS = new Set(['kuku', 'suku', 'beku', 'membeku', 'kaku', 'saku', 'laku', 'berlaku', 'perilaku', 'selaku', 'mengaku', 'paku', 'buku', 'baku', 'sudoku', 'otaku', 'haiku', 'bangku', 'tingku', 'sungku', 'kelaku', 'pelaku']);
+
+  s = s.replace(/\b([a-zA-Z]{2,})mu\b/gi, (match, p1) => {
+    if (NATIVE_MU_WORDS.has(match.toLowerCase())) return match;
     return `${p1} lu`;
   });
-  s = s.replace(/\b([a-zA-Z]{3,})ku\b/gi, (match, p1) => {
-    const p1Low = p1.toLowerCase();
-    if (['ku', 'su', 'be', 'ka', 'sa', 'la'].includes(p1Low)) return match;
+  s = s.replace(/\b([a-zA-Z]{2,})ku\b/gi, (match, p1) => {
+    if (NATIVE_KU_WORDS.has(match.toLowerCase())) return match;
     return `${p1} gw`;
   });
 

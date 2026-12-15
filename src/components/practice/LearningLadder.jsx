@@ -186,6 +186,7 @@ export default function LearningLadder({
               {/* Clickable Floating Island Stage Card */}
               <button
                 type="button"
+                aria-expanded={isOpen}
                 onClick={() => {
                   playSfx('click');
                   toggleStage(stage.id);

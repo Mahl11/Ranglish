@@ -812,22 +812,23 @@ export function generatePhonetics(word) {
     .replace(/less\b/g, 'les')
     .replace(/ful\b/g, 'ful')
     .replace(/ing\b/g, 'ing')
-    .replace(/ed\b/g, 'd')
+    .replace(/([bcdfghjklmnpqrstvwxyz])ed\b/g, '$1t')
     .replace(/ly\b/g, 'lee')
     .replace(/age\b/g, 'ij')
     .replace(/er\b/g, 'er');
 
-  // Digraphs & consonant clusters
+  // Digraphs & consonant clusters (careful with word boundaries so ghost isn't fost and darkness isn't darnes)
   res = res
     .replace(/ough/g, 'aw')
     .replace(/augh/g, 'aw')
     .replace(/ight/g, 'ayt')
     .replace(/ph/g, 'f')
-    .replace(/kn/g, 'n')
-    .replace(/wr/g, 'r')
-    .replace(/wh/g, 'w')
+    .replace(/\bkn/g, 'n')
+    .replace(/\bwr/g, 'r')
+    .replace(/\bwh/g, 'w')
     .replace(/ck/g, 'k')
-    .replace(/gh/g, 'f');
+    .replace(/\bgh/g, 'g')
+    .replace(/gh\b/g, '');
 
   // Vowel combinations
   res = res
@@ -973,13 +974,13 @@ export const VOCAB_MAP = {
   'pancake': 'pancake',
   'pancakes': 'pancake',
   'nothing beats': 'gak ada yang ngalahin / tiada tandingannya',
-  'were': 'to be lampau (are) / dulu (ada/berada/adalah)',
-  'was': 'to be lampau (am/is) / dulu (ada/berada/adalah)',
-  'are': 'to be masa kini / (ada/berada/adalah)',
-  'is': 'to be masa kini / (ada/berada/adalah)',
-  'am': 'to be masa kini khusus I',
-  'been': 'sudah / telah berada (bentuk V3 to be)',
-  'being': 'sedang bersikap / sedang terjadi / bentuk continuous to be',
+  'were': 'dulu',
+  'was': 'dulu',
+  'are': 'lagi',
+  'is': 'itu',
+  'am': 'lagi',
+  'been': 'pernah / udah',
+  'being': 'sedang bersikap',
   'yourself': 'diri lu sendiri',
   'myself': 'diri gw sendiri',
   'himself': 'dirinya sendiri',

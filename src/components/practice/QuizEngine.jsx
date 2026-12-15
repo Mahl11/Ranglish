@@ -20,23 +20,33 @@ import { triggerConfetti } from '../PointerEffects';
 function loadSavedForLevel(levelObj) {
   const saved = getActiveQuizSession();
   if (!saved || saved.levelId !== levelObj?.id) return null;
-  const maxIdx = Math.max(0, (levelObj?.questions?.length || 1) - 1);
+  const qLen = levelObj?.questions?.length || 0;
+  if (qLen <= 0) return null;
+  const maxIdx = Math.max(0, qLen - 1);
+  const safeAnswers = Array.isArray(saved.answers)
+    ? saved.answers.slice(0, qLen)
+    : [];
+  const safeIndex = Math.min(Math.max(0, Number(saved.currentIndex) || 0), maxIdx);
   return {
-    currentIndex: Math.min(saved.currentIndex, maxIdx),
+    currentIndex: safeIndex,
     selectedKey: saved.selectedKey ?? null,
-    answers: Array.isArray(saved.answers) ? saved.answers : [],
+    answers: safeAnswers,
   };
 }
 
 export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
+  const initialSessionRef = useRef(undefined);
+  if (initialSessionRef.current === undefined) {
+    initialSessionRef.current = loadSavedForLevel(level);
+  }
   const [currentIndex, setCurrentIndex] = useState(
-    () => loadSavedForLevel(level)?.currentIndex ?? 0
+    () => initialSessionRef.current?.currentIndex ?? 0
   );
   const [selectedKey, setSelectedKey] = useState(
-    () => loadSavedForLevel(level)?.selectedKey ?? null
+    () => initialSessionRef.current?.selectedKey ?? null
   );
   const [answers, setAnswers] = useState(
-    () => loadSavedForLevel(level)?.answers ?? []
+    () => initialSessionRef.current?.answers ?? []
   );
   const [isSpeaking, setIsSpeaking] = useState(false);
   const prevLevelIdRef = useRef(level?.id);
@@ -68,7 +78,7 @@ export default function QuizEngine({ level, onBackToLesson, onCompleteQuiz }) {
   }, [level?.id]);
 
   useEffect(() => {
-    if (completedRef.current || !level?.id) return;
+    if (completedRef.current || !level?.id || prevLevelIdRef.current !== level.id) return;
     saveActiveQuizSession({
       levelId: level.id,
       stageView: 'quiz',

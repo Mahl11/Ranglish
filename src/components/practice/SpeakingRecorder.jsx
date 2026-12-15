@@ -64,6 +64,8 @@ export default function SpeakingRecorder({
   const chunksRef = useRef([]);
   const timerRef = useRef(null);
   const audioUrlRef = useRef(null);
+  const mountedRef = useRef(true);
+  const startingRef = useRef(false);
 
   const stopTracks = () => {
     setActiveStream(null);
@@ -89,12 +91,17 @@ export default function SpeakingRecorder({
   }, [initialRating]);
 
   useEffect(() => {
+    mountedRef.current = true;
     clearTimer();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.ondataavailable = null;
+      mediaRecorderRef.current.onerror = null;
       try {
         mediaRecorderRef.current.stop();
       } catch {}
     }
+    mediaRecorderRef.current = null;
     stopTracks();
 
     setIsRecording(false);
@@ -108,13 +115,18 @@ export default function SpeakingRecorder({
     }
 
     return () => {
+      mountedRef.current = false;
       clearTimer();
       setMicRecordingPause(false);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.ondataavailable = null;
+        mediaRecorderRef.current.onerror = null;
         try {
           mediaRecorderRef.current.stop();
         } catch {}
       }
+      mediaRecorderRef.current = null;
       stopTracks();
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current);
@@ -137,8 +149,21 @@ export default function SpeakingRecorder({
     }
   };
 
+  // Auto-stop recording safely outside React state updater (StrictMode clean)
+  useEffect(() => {
+    if (isRecording && secondsLeft <= 0) {
+      stopRecording();
+    }
+  }, [isRecording, secondsLeft]);
+
   const startRecording = async () => {
+    if (startingRef.current || isRecording) return;
     setMicError(null);
+
+    if (typeof window !== 'undefined' && !window.isSecureContext && window.location?.hostname !== 'localhost') {
+      setMicError('Perekaman mikrofon memerlukan koneksi HTTPS yang aman.');
+      return;
+    }
 
     if (
       typeof navigator === 'undefined' ||
@@ -156,16 +181,26 @@ export default function SpeakingRecorder({
       setAudioUrl(null);
     }
 
+    startingRef.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       setActiveStream(stream);
       chunksRef.current = [];
 
       const mimeType = getSupportedAudioMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      let recorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
 
       mediaRecorderRef.current = recorder;
 
@@ -175,38 +210,57 @@ export default function SpeakingRecorder({
         }
       };
 
+      recorder.onerror = () => {
+        clearTimer();
+        setMicRecordingPause(false);
+        setIsRecording(false);
+        stopTracks();
+        if (mountedRef.current) {
+          setMicError('Perekaman audio terganggu. Pastikan mic tidak dipakai aplikasi lain lalu coba lagi.');
+        }
+      };
+
       recorder.onstop = () => {
         setMicRecordingPause(false);
         const blobType = mimeType || recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: blobType });
+        stopTracks();
+        if (!mountedRef.current) return;
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
           audioUrlRef.current = url;
           setAudioUrl(url);
+        } else {
+          setMicError('Suara belum terekam (durasi terlalu singkat atau mic sunyi). Coba rekam ulang ya.');
         }
-        stopTracks();
       };
 
       setMicRecordingPause(true);
-      recorder.start();
-      playSfx('micStart');
+      recorder.start(1000);
       setIsRecording(true);
       setSecondsLeft(duration);
 
       timerRef.current = setInterval(() => {
-        setSecondsLeft((prev) => {
-          if (prev <= 1) {
-            stopRecording();
-            return 0;
-          }
-          return prev - 1;
-        });
+        setSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
       }, 1000);
     } catch (err) {
       console.warn('[Ranglish Speaking] Mic permission or capture failed:', err);
       stopTracks();
-      setIsRecording(false);
-      setMicError('Mikrofon belum aktif. Izinkan akses mic di browser, lalu coba lagi.');
+      if (mountedRef.current) {
+        setIsRecording(false);
+        const errName = err?.name || '';
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+          setMicError('Izin mikrofon ditolak browser. Aktifkan izin mic di icon gembok address bar lalu coba lagi.');
+        } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+          setMicError('Perangkat mikrofon tidak ditemukan. Sambungkan mic/headset lalu coba lagi.');
+        } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+          setMicError('Mikrofon sedang dipakai oleh aplikasi lain. Tutup aplikasi tersebut dan coba lagi.');
+        } else {
+          setMicError('Mikrofon belum aktif. Izinkan akses mic di browser, lalu coba lagi.');
+        }
+      }
+    } finally {
+      startingRef.current = false;
     }
   };
 

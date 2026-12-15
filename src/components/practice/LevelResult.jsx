@@ -186,42 +186,51 @@ export default function LevelResult({
           </h3>
 
           <div className="space-y-2.5">
-            {answers.map((ans, idx) => (
-              <div
-                key={ans.questionId}
-                style={{ '--stagger': idx }}
-                className="stagger-item rounded-2xl border theme-border theme-bg-card p-3.5 flex items-start gap-3 card-interactive"
-              >
-                <span
-                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-white ${
-                    ans.isCorrect ? 'bg-emerald-500' : 'bg-rose-500'
-                  }`}
+            {answers.map((ans, idx) => {
+              const matchedQ = level?.questions?.find((q) => q.id === ans.questionId);
+              const explanation = ans.explanation || matchedQ?.explanation;
+              return (
+                <div
+                  key={ans.questionId}
+                  style={{ '--stagger': idx }}
+                  className="stagger-item rounded-2xl border theme-border theme-bg-card p-3.5 flex items-start gap-3 card-interactive"
                 >
-                  {ans.isCorrect ? (
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  ) : (
-                    <X className="w-3.5 h-3.5 stroke-[3]" />
-                  )}
-                </span>
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-white ${
+                      ans.isCorrect ? 'bg-emerald-500' : 'bg-rose-500'
+                    }`}
+                  >
+                    {ans.isCorrect ? (
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    ) : (
+                      <X className="w-3.5 h-3.5 stroke-[3]" />
+                    )}
+                  </span>
 
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-[10.5px] font-extrabold uppercase tracking-wider theme-text-faint">
-                    {ans.skill}
-                  </p>
-                  <p className="text-[13.5px] font-bold theme-text-main leading-snug">
-                    {ans.prompt}
-                  </p>
-                  {!ans.isCorrect && (
-                    <p className="text-[12px] text-rose-500 font-semibold">
-                      Jawabanmu: {ans.selectedText}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[10.5px] font-extrabold uppercase tracking-wider theme-text-faint">
+                      {ans.skill}
                     </p>
-                  )}
-                  <p className="text-[12.5px] font-extrabold text-emerald-600">
-                    Kunci: {ans.correctText}
-                  </p>
+                    <p className="text-[13.5px] font-bold theme-text-main leading-snug">
+                      {ans.prompt}
+                    </p>
+                    {!ans.isCorrect && (
+                      <p className="text-[12px] text-rose-500 font-semibold">
+                        Jawabanmu: {ans.selectedText}
+                      </p>
+                    )}
+                    <p className="text-[12.5px] font-extrabold text-emerald-600 dark:text-emerald-400">
+                      Kunci: {ans.correctText}
+                    </p>
+                    {explanation && (
+                      <p className="text-[12px] theme-text-muted leading-relaxed pt-0.5">
+                        💡 {explanation}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

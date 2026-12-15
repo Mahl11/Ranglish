@@ -937,7 +937,7 @@ export const DICTIONARY = {
     ],
     catatan: 'Kebiasaan sejuta umat: ngerjain hal-hal gak penting cuma demi ngindarin tugas utama yang bikin pusing.'
   },
-  'FOMO': {
+  'fomo': {
     arti: 'Takut ketinggalan tren / cemas kalau gak ikutan hal seru yang lagi viral (Fear Of Missing Out)',
     cara_baca: 'foh-moh',
     penggunaan: [
@@ -945,7 +945,7 @@ export const DICTIONARY = {
     ],
     catatan: 'Singkatan resmi di kamus Oxford! Perasaan gelisah pas liat story temen-temen lu lagi nongkrong tanpa lu.'
   },
-  'JOMO': {
+  'jomo': {
     arti: 'Bahagia menikmati me-time di rumah tanpa peduli keramaian di luar (Joy Of Missing Out)',
     cara_baca: 'joh-moh',
     penggunaan: [
@@ -1854,7 +1854,7 @@ export const DICTIONARY = {
     ],
     catatan: 'Mirip sama "furthermore", bikin tulisan bahasa Inggris lu terdengar berbobot.'
   },
-  'as far as I know': {
+  'as far as i know': {
     arti: 'Sepanjang yang gue tahu / setahu gue sih',
     cara_baca: 'as far as ay noh',
     penggunaan: [
@@ -3284,16 +3284,20 @@ export function syncLearnedVocabBank() {
         const hasBadTemplate =
           (item?.penggunaan &&
             Array.isArray(item.penggunaan) &&
-            item.penggunaan.some((ex) =>
-              /Basically,\s+just\s+focus\s+on/i.test(ex) ||
-              /Having a clear grasp of/i.test(ex) ||
-              /He brought up the word/i.test(ex) ||
-              /The conversation shifted when someone mentioned/i.test(ex) ||
-              /Looking back at what happened/i.test(ex) ||
-              /perspective on the (?:were|was|are|is|am|been|being)/i.test(ex) ||
-              /soal adalah itu/i.test(ex) ||
-              /A simple reminder that .* really matters in the long run/i.test(ex)
-            )) ||
+            item.penggunaan.some((ex) => {
+              const exStr =
+                typeof ex === 'string' ? ex : `${ex?.en || ''} ${ex?.id || ''} ${ex?.situasi || ''}`;
+              return (
+                /Basically,\s+just\s+focus\s+on/i.test(exStr) ||
+                /Having a clear grasp of/i.test(exStr) ||
+                /He brought up the word/i.test(exStr) ||
+                /The conversation shifted when someone mentioned/i.test(exStr) ||
+                /Looking back at what happened/i.test(exStr) ||
+                /perspective on the (?:were|was|are|is|am|been|being)/i.test(exStr) ||
+                /soal adalah itu/i.test(exStr) ||
+                /A simple reminder that .* really matters in the long run/i.test(exStr)
+              );
+            })) ||
           (item?.arti && /sulit dikalahkan/i.test(item.arti) && /hard to beat/i.test(k)) ||
           (item?.arti && item.arti.trim() === 'adalah' && /^(were|was|are|is)$/i.test(k));
         if (!hasBadTemplate) {

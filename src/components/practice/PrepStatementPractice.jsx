@@ -182,6 +182,8 @@ export default function PrepStatementPractice({ progress, onProgressUpdated }) {
   };
 
   const handleSelectCategory = (cat) => {
+    clearRollTimers();
+    setIsRolling(false);
     setSelectedCategory(cat);
     const pool =
       cat === 'Semua' ? PREP_STATEMENTS : PREP_STATEMENTS.filter((s) => s.category === cat);
@@ -235,6 +237,13 @@ Jawaban ketikan user (English): "${cleanText}"
 Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kealamian bahasa Inggrisnya (gaya Kak Maya 95% EN · 5% ID, hangat dan singkat, tidak yapping). Jika ada frasa kaku/error grammar, berikan native_upgrade paling natural & short_tip yang jelas.`;
 
       const res = await sendChatMessage('maya', prepPrompt, []);
+      if (res?.isFallbackError) {
+        setReviewError(
+          res?.reply || 'Kak Maya lagi sibuk sebentar — klik Minta Review Kak Maya lagi ya!'
+        );
+        return;
+      }
+
       const replyText =
         res?.reply ||
         'Nice try ya! Your point comes through clearly—keep refining the example so it hits even harder.';
@@ -257,7 +266,7 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
 
   const handleCopyUpgrade = (text) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch?.(() => {});
     setCopiedUpgrade(true);
     setTimeout(() => setCopiedUpgrade(false), 1800);
   };
@@ -303,6 +312,8 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
       phrase:
         stance === 'disagree'
           ? 'For that reason, I disagree that...'
+          : stance === 'depends'
+          ? 'All things considered, it really depends on...'
           : "That's why I truly believe...",
       hint: 'Tutup dengan menegaskan ulang',
     },
@@ -640,8 +651,7 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
               </div>
             </div>
 
-            {answerMode === 'write' ? (
-              <div className="space-y-3.5">
+            <div className={answerMode === 'write' ? 'space-y-3.5' : 'hidden'}>
                 {/* Starter Phrase & Vocab Chips */}
                 <div className="space-y-1.5">
                   <p className="text-[10.5px] font-extrabold uppercase tracking-wider theme-text-faint">
@@ -652,7 +662,7 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                       <button
                         key={cue.key}
                         type="button"
-                        onClick={() => handleAppendStarter(cue.phrase.replace(/\.\.\./g, ''))}
+                        onClick={() => handleAppendStarter(cue.phrase.replace(/\s*\.\.\.\s*/g, ' '))}
                         className="px-2.5 py-1 rounded-full text-[11px] font-bold theme-bg-subtle hover:bg-[#5842f5]/12 border theme-border hover:border-[#5842f5]/40 theme-text-main transition cursor-pointer"
                       >
                         + {cue.phrase}
@@ -823,8 +833,7 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="space-y-3">
+              <div className={answerMode === 'speak' ? 'space-y-3' : 'hidden'}>
                 {(mayaReview?.correction?.native_upgrade || typedAnswer.trim()) && (
                   <div className="p-3.5 rounded-2xl theme-bg-subtle border border-[#5842f5]/30 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -866,7 +875,6 @@ Tolong evaluasi jawaban ketikan user di atas dari sisi kejelasan alur PREP + kea
                   }}
                 />
               </div>
-            )}
           </div>
 
           {/* Collapsible Model Answer + Next Shuffle Button */}

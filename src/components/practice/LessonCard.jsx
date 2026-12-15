@@ -27,21 +27,51 @@ function triggerQuickVocabLookup(rawToken) {
   );
 }
 
+function escapeRegexStr(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function renderInteractivePassage(passage, keyWords = [], linkingWord = null) {
   if (!passage) return null;
-  const keyWordSet = new Set(
-    keyWords.map((k) => normalizeLookupToken(k?.word)).filter(Boolean)
-  );
-  const linkingTarget = normalizeLookupToken(linkingWord?.word);
+  const multiPhrases = [];
+  const keyPhraseSet = new Set();
+  const keyWordSet = new Set();
 
-  return passage.split(/([A-Za-z]+(?:['’-][A-Za-z]+)*)/g).map((part, idx) => {
+  for (const k of keyWords) {
+    const raw = String(k?.word || '').trim();
+    const norm = raw.toLowerCase();
+    if (!norm) continue;
+    keyPhraseSet.add(norm);
+    keyWordSet.add(normalizeLookupToken(raw));
+    if (raw.includes(' ') || raw.includes('-')) {
+      multiPhrases.push(raw);
+    }
+  }
+
+  const linkRaw = String(linkingWord?.word || '').trim();
+  const linkNorm = linkRaw.toLowerCase();
+  const linkingTarget = normalizeLookupToken(linkRaw);
+  if (linkRaw && (linkRaw.includes(' ') || linkRaw.includes('-'))) {
+    multiPhrases.push(linkRaw);
+  }
+
+  multiPhrases.sort((a, b) => b.length - a.length);
+  const phrasePart =
+    multiPhrases.length > 0 ? `${multiPhrases.map(escapeRegexStr).join('|')}|` : '';
+  const splitRegex = new RegExp(`(${phrasePart}[A-Za-z]+(?:['’-][A-Za-z]+)*)`, 'gi');
+
+  return passage.split(splitRegex).map((part, idx) => {
+    if (!part) return null;
+    const exactLower = part.trim().toLowerCase();
     const clean = normalizeLookupToken(part);
     if (!clean || clean.length < 2 || !/^[A-Za-z]/.test(part)) {
       return <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>;
     }
 
-    const isKeyWord = keyWordSet.has(clean);
-    const isLinking = Boolean(linkingTarget && clean === linkingTarget);
+    const isKeyWord = keyPhraseSet.has(exactLower) || keyWordSet.has(clean);
+    const isLinking = Boolean(
+      (linkNorm && exactLower === linkNorm) || (linkingTarget && clean === linkingTarget)
+    );
 
     let tokenStyle =
       'hover:bg-[#5842f5]/15 hover:text-[#5842f5] rounded px-0.5 transition-colors cursor-pointer';
@@ -53,14 +83,16 @@ function renderInteractivePassage(passage, keyWords = [], linkingWord = null) {
         'text-emerald-600 dark:text-emerald-400 font-bold underline decoration-dotted underline-offset-4 hover:bg-emerald-500/15 rounded px-0.5 transition-colors cursor-pointer';
     }
 
+    const lookupQuery = exactLower.includes(' ') ? exactLower : part;
+
     return (
       <button
         key={`tok-${idx}`}
         type="button"
-        onClick={() => triggerQuickVocabLookup(part)}
-        title={`Klik untuk arti "${clean}"`}
-        aria-label={`Cari arti kata ${part}`}
-        className={`inline text-left font-inherit leading-inherit focus:outline-none focus:ring-1 focus:ring-[#5842f5]/50 ${tokenStyle}`}
+        onClick={() => triggerQuickVocabLookup(lookupQuery)}
+        title={`Klik untuk arti "${exactLower}"`}
+        aria-label={`Cari arti ${part}`}
+        className={`inline text-left focus:outline-none focus:ring-1 focus:ring-[#5842f5]/50 ${tokenStyle}`}
       >
         {part}
       </button>
@@ -153,7 +185,18 @@ export default function LessonCard({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setSpeechRate((r) => (r === 1.0 ? 0.75 : 1.0))}
+                onClick={() => {
+                  const nextRate = speechRate === 1.0 ? 0.75 : 1.0;
+                  setSpeechRate(nextRate);
+                  if (playingKey === 'passage') {
+                    stopSpeech();
+                    speakText(level.passage, {
+                      rate: nextRate,
+                      onEnd: () => setPlayingKey(null),
+                      onError: () => setPlayingKey(null),
+                    });
+                  }
+                }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold theme-bg-card border theme-border theme-text-muted hover:theme-text-main transition"
                 title="Ubah kecepatan suara"
               >
@@ -248,6 +291,11 @@ export default function LessonCard({
                           /{kw.phonetic}/
                         </p>
                       )}
+                      {kw.example && (
+                        <p className="text-[11.5px] theme-text-muted italic mt-0.5 leading-snug">
+                          “{kw.example}”
+                        </p>
+                      )}
                     </button>
                   </div>
 
@@ -274,7 +322,7 @@ export default function LessonCard({
                 handleToggleSpeak('idiom', `${level.idiom.phrase}. ${level.idiom.example}`)
               }
               aria-label="Dengarkan idiom"
-              className="p-1.5 rounded-lg bg-black/5 hover:bg-black/10 transition"
+              className="p-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15 transition"
             >
               {playingKey === 'idiom' ? (
                 <Square className="w-3 h-3 fill-current" />
@@ -304,7 +352,7 @@ export default function LessonCard({
                 handleToggleSpeak('linking', `${level.linkingWord.word}. ${level.linkingWord.example}`)
               }
               aria-label="Dengarkan linking word"
-              className="p-1.5 rounded-lg bg-black/5 hover:bg-black/10 transition"
+              className="p-1.5 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15 transition"
             >
               {playingKey === 'linking' ? (
                 <Square className="w-3 h-3 fill-current" />

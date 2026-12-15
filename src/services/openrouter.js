@@ -164,7 +164,7 @@ Kembalikan satu blok JSON valid:
   "input_language": "en",
   "english_term": null,
   "arti": "terjemahan santai dan akurat dari kata/kalimat yang dimaksud",
-  "cara_baca": "ejaan fonetik sederhana lidah Indonesia",
+  "cara_baca": "ejaan fonetik sederhana lidah Indonesia TANPA simbol IPA (contoh: ak-cu-e-li)",
   "kata_terkoreksi": null,
   "penggunaan": [
     {
@@ -740,6 +740,11 @@ const ENGLISH_DEF_PREFIX_REGEX =
 export function isPoisonedFallbackEntry(entry) {
   if (!entry || typeof entry !== "object") return false;
 
+  const wordLower = String(entry.word || entry.teks_asli || "").trim().toLowerCase();
+  if (/^__.*__$/.test(wordLower)) {
+    return true;
+  }
+
   const catatanLower = String(entry.catatan || "").toLowerCase();
   if (
     catatanLower.includes("kosakata otentik bahasa inggris") ||
@@ -759,6 +764,15 @@ export function isPoisonedFallbackEntry(entry) {
   const arti = String(entry.arti || "").trim();
   if (arti && ENGLISH_DEF_PREFIX_REGEX.test(arti)) {
     return true;
+  }
+
+  if (wordLower && arti && arti.toLowerCase() === wordLower) {
+    const knownCognates = new Set([
+      "film", "hotel", "bus", "video", "museum", "bank", "menu", "radio", "taxi", "sofa", "agenda", "campus", "studio"
+    ]);
+    if (!knownCognates.has(wordLower)) {
+      return true;
+    }
   }
 
   return false;
