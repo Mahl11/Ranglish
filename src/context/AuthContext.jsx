@@ -7,9 +7,26 @@ import {
   deleteCloudVocabItem,
   clearCloudVocabHistory,
   pushPracticeProgressToCloud,
+  pushLearningStateToCloud,
+  classifySyncError,
 } from '../services/userSync.js';
-import { getVocabHistory, replaceVocabHistory } from '../services/storage.js';
-import { getPracticeProgress, replacePracticeProgress } from '../services/practiceStorage.js';
+import {
+  getVocabHistory,
+  replaceVocabHistory,
+  replaceVocabFavorites,
+  replaceVocabMasteryMap,
+  VOCAB_META_EVENT,
+} from '../services/storage.js';
+import {
+  getPracticeProgress,
+  replacePracticeProgress,
+  clearActiveQuizSession,
+} from '../services/practiceStorage.js';
+import {
+  CHAT_CHANGED_EVENT,
+  replaceAllChatSessions,
+  replaceAllMayaDrawerChats,
+} from '../services/chatService.js';
 
 const AuthContext = createContext(null);
 
@@ -19,10 +36,25 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [isLoadingAuth, setIsLoadingAuth] = useState(() => isSupabaseReady);
   const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
+  const [syncError, setSyncError] = useState(null); // null | 'SCHEMA_MISSING' | 'AUTH_ERROR' | 'NETWORK_ERROR'
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
 
   const syncedUserIdRef = useRef(null);
   const vocabSyncTimerRef = useRef(null);
   const practiceSyncTimerRef = useRef(null);
+  const learningStateSyncTimerRef = useRef(null);
+
+  const markSyncSuccess = () => {
+    setSyncStatus('synced');
+    setSyncError(null);
+    setLastSyncedAt(new Date().toISOString());
+  };
+
+  const markSyncFailure = (err) => {
+    setSyncStatus('error');
+    setSyncError(classifySyncError(err) || 'NETWORK_ERROR');
+  };
 
   const hydrateUserSession = async (authUser) => {
     if (!authUser?.id) {
@@ -30,10 +62,19 @@ export function AuthProvider({ children }) {
       setProfile(null);
       syncedUserIdRef.current = null;
       setSyncStatus('idle');
+      setSyncError(null);
+      setLastSyncedAt(null);
       return;
     }
 
     setUser(authUser);
+
+    const shouldInitialSync = syncedUserIdRef.current !== authUser.id;
+    if (shouldInitialSync) {
+      syncedUserIdRef.current = authUser.id;
+      setSyncStatus('syncing');
+      setSyncError(null);
+    }
 
     try {
       const prof = await fetchOrCreateProfile(authUser);
@@ -42,15 +83,13 @@ export function AuthProvider({ children }) {
       console.warn('[Auth] Failed loading profile:', err);
     }
 
-    if (syncedUserIdRef.current !== authUser.id) {
-      syncedUserIdRef.current = authUser.id;
-      setSyncStatus('syncing');
+    if (shouldInitialSync) {
       try {
         await mergeAndSyncUserData(authUser.id);
-        setSyncStatus('synced');
+        markSyncSuccess();
       } catch (err) {
         console.warn('[Auth] Initial cloud sync warning:', err);
-        setSyncStatus('error');
+        markSyncFailure(err);
       }
     }
   };
@@ -78,8 +117,11 @@ export function AuthProvider({ children }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+      }
       hydrateUserSession(session?.user || null);
     });
 
@@ -100,16 +142,19 @@ export function AuthProvider({ children }) {
       if (detail?.action === 'delete' && detail?.wordKey) {
         setSyncStatus('syncing');
         deleteCloudVocabItem(user.id, detail.wordKey)
-          .then(() => setSyncStatus('synced'))
-          .catch(() => setSyncStatus('error'));
+          .then(markSyncSuccess)
+          .catch(markSyncFailure);
         return;
       }
 
       if (detail?.action === 'clear') {
         setSyncStatus('syncing');
-        clearCloudVocabHistory(user.id)
-          .then(() => setSyncStatus('synced'))
-          .catch(() => setSyncStatus('error'));
+        Promise.all([
+          clearCloudVocabHistory(user.id),
+          pushLearningStateToCloud(user.id, { favorites: [], mastery: {} }),
+        ])
+          .then(markSyncSuccess)
+          .catch(markSyncFailure);
         return;
       }
 
@@ -123,9 +168,9 @@ export function AuthProvider({ children }) {
             ? detail.items
             : getVocabHistory();
           await pushVocabHistoryToCloud(user.id, latestHistory);
-          setSyncStatus('synced');
-        } catch {
-          setSyncStatus('error');
+          markSyncSuccess();
+        } catch (err) {
+          markSyncFailure(err);
         }
       }, 750);
     };
@@ -140,21 +185,55 @@ export function AuthProvider({ children }) {
         try {
           const latestProgress = detail?.progress || getPracticeProgress();
           await pushPracticeProgressToCloud(user.id, latestProgress);
-          setSyncStatus('synced');
-        } catch {
-          setSyncStatus('error');
+          markSyncSuccess();
+        } catch (err) {
+          markSyncFailure(err);
         }
       }, 750);
     };
 
+    const scheduleLearningStateSync = (delayMs = 800, includeVocabMeta = false) => {
+      if (learningStateSyncTimerRef.current) clearTimeout(learningStateSyncTimerRef.current);
+      learningStateSyncTimerRef.current = setTimeout(async () => {
+        setSyncStatus('syncing');
+        try {
+          await pushLearningStateToCloud(user.id);
+          if (includeVocabMeta) {
+            const hist = getVocabHistory();
+            if (hist.length > 0) {
+              await pushVocabHistoryToCloud(user.id, hist);
+            }
+          }
+          markSyncSuccess();
+        } catch (err) {
+          markSyncFailure(err);
+        }
+      }, delayMs);
+    };
+
+    const handleVocabMetaChange = (e) => {
+      if (e.detail?.source === 'cloud_sync') return;
+      scheduleLearningStateSync(750, true);
+    };
+
+    const handleChatChanged = (e) => {
+      if (e.detail?.source === 'cloud_sync') return;
+      scheduleLearningStateSync(1000, false);
+    };
+
     window.addEventListener('ranglish_history_changed', handleHistoryChange);
     window.addEventListener('ranglish_practice_changed', handlePracticeChange);
+    window.addEventListener(VOCAB_META_EVENT, handleVocabMetaChange);
+    window.addEventListener(CHAT_CHANGED_EVENT, handleChatChanged);
 
     return () => {
       window.removeEventListener('ranglish_history_changed', handleHistoryChange);
       window.removeEventListener('ranglish_practice_changed', handlePracticeChange);
+      window.removeEventListener(VOCAB_META_EVENT, handleVocabMetaChange);
+      window.removeEventListener(CHAT_CHANGED_EVENT, handleChatChanged);
       if (vocabSyncTimerRef.current) clearTimeout(vocabSyncTimerRef.current);
       if (practiceSyncTimerRef.current) clearTimeout(practiceSyncTimerRef.current);
+      if (learningStateSyncTimerRef.current) clearTimeout(learningStateSyncTimerRef.current);
     };
   }, [user?.id, isSupabaseReady]);
 
@@ -197,9 +276,29 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const resetPassword = async (email) => {
+    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    const { data, error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin,
+    });
+    if (error) throw error;
+    return data;
+  };
+
+  const updatePassword = async (newPassword) => {
+    if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+    const { data, error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+    if (error) throw error;
+    setIsRecoveryMode(false);
+    return data;
+  };
+
   const signOut = async () => {
     if (vocabSyncTimerRef.current) clearTimeout(vocabSyncTimerRef.current);
     if (practiceSyncTimerRef.current) clearTimeout(practiceSyncTimerRef.current);
+    if (learningStateSyncTimerRef.current) clearTimeout(learningStateSyncTimerRef.current);
 
     if (supabase) {
       await supabase.auth.signOut();
@@ -209,15 +308,24 @@ export function AuthProvider({ children }) {
     setProfile(null);
     syncedUserIdRef.current = null;
     setSyncStatus('idle');
+    setSyncError(null);
+    setLastSyncedAt(null);
+    setIsRecoveryMode(false);
 
     // Bersihkan data pribadi lokal agar tidak bocor ke akun berikutnya di browser yang sama
+    clearActiveQuizSession();
     replaceVocabHistory([]);
     replacePracticeProgress({});
+    replaceVocabFavorites([], 'cloud_sync');
+    replaceVocabMasteryMap({}, 'cloud_sync');
+    replaceAllChatSessions({}, 'cloud_sync');
+    replaceAllMayaDrawerChats({}, 'cloud_sync');
     if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('ranglish_last_search');
-        localStorage.removeItem('ranglish_chat_sessions_v1');
-        localStorage.removeItem('ranglish_maya_vocab_chat_sessions');
+        localStorage.removeItem('ranglish_pinned_msg_maya');
+        localStorage.removeItem('ranglish_target_prompt');
+        localStorage.removeItem('ranglish_ai_vocab_bank');
       } catch {
         // Ignore storage errors gracefully
       }
@@ -225,15 +333,18 @@ export function AuthProvider({ children }) {
   };
 
   const refreshSync = async () => {
-    if (!user?.id) return;
+    if (!user?.id) return { ok: false, errorCode: null };
     setSyncStatus('syncing');
+    setSyncError(null);
     try {
       const prof = await fetchOrCreateProfile(user);
       setProfile(prof);
       await mergeAndSyncUserData(user.id);
-      setSyncStatus('synced');
-    } catch {
-      setSyncStatus('error');
+      markSyncSuccess();
+      return { ok: true, errorCode: null };
+    } catch (err) {
+      markSyncFailure(err);
+      return { ok: false, errorCode: classifySyncError(err) };
     }
   };
 
@@ -250,9 +361,14 @@ export function AuthProvider({ children }) {
     isLoadingAuth,
     isSupabaseReady,
     syncStatus,
+    syncError,
+    lastSyncedAt,
+    isRecoveryMode,
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
+    resetPassword,
+    updatePassword,
     signOut,
     refreshSync,
   };

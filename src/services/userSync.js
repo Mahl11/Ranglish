@@ -1,12 +1,60 @@
 import { supabase, isSupabaseConfigured } from './supabase.js';
-import { getVocabHistory, replaceVocabHistory } from './storage.js';
+import {
+  getVocabHistory,
+  replaceVocabHistory,
+  getFavoriteWords,
+  getVocabMasteryMap,
+  replaceVocabFavorites,
+  replaceVocabMasteryMap,
+  normalizeVocabKey,
+} from './storage.js';
 import { getPracticeProgress, replacePracticeProgress } from './practiceStorage.js';
+import {
+  getAllChatSessions,
+  replaceAllChatSessions,
+  getAllMayaDrawerChats,
+  replaceAllMayaDrawerChats,
+} from './chatService.js';
 
 export function getWordKey(item) {
-  return String(item?.teks_asli || item?.word || '').trim().toLowerCase();
+  return normalizeVocabKey(item?.teks_asli || item?.word || '');
 }
 
-function mapLocalVocabToRow(userId, item) {
+export function isSchemaMissingError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || '');
+  return (
+    code === 'PGRST205' ||
+    code === 'PGRST204' ||
+    code === '42703' ||
+    code === '42P01' ||
+    err.status === 404 ||
+    /schema cache|could not find the table|relation .* does not exist|column .* does not exist/i.test(
+      msg
+    )
+  );
+}
+
+export function classifySyncError(err) {
+  if (!err) return null;
+  if (err.syncCode) return err.syncCode;
+  if (isSchemaMissingError(err)) return 'SCHEMA_MISSING';
+  const status = err.status || err.code;
+  if (status === 401 || status === 403 || /jwt|auth|permission/i.test(err.message || '')) {
+    return 'AUTH_ERROR';
+  }
+  return 'NETWORK_ERROR';
+}
+
+function createSyncError(err, fallbackMsg = 'Sinkronisasi cloud gagal.') {
+  const wrapped = new Error(err?.message || fallbackMsg);
+  wrapped.syncCode = classifySyncError(err);
+  wrapped.originalError = err;
+  return wrapped;
+}
+
+function mapLocalVocabToCoreRow(userId, item) {
   const teks = String(item?.teks_asli || item?.word || '').trim();
   const wordKey = teks.toLowerCase();
   if (!teks || !item?.arti) return null;
@@ -26,7 +74,28 @@ function mapLocalVocabToRow(userId, item) {
   };
 }
 
+function mapLocalVocabToRow(userId, item, favSet = new Set(), masteryMap = {}) {
+  const core = mapLocalVocabToCoreRow(userId, item);
+  if (!core) return null;
+  const mastery = masteryMap[core.word_key];
+  const isMastered =
+    mastery?.status === 'mastered' || item?.status === 'mastered';
+  return {
+    ...core,
+    makna_filosofis: item.maknaFilosofis || '',
+    original_query: item.originalQuery || '',
+    is_favorite: favSet.has(core.word_key),
+    mastery_status: isMastered ? 'mastered' : 'learning',
+    review_count: Number.isFinite(mastery?.reviewCount)
+      ? mastery.reviewCount
+      : Number(item?.reviewCount || 0),
+    last_reviewed_at: mastery?.lastReviewedAt || item?.lastReviewedAt || null,
+    next_review_at: mastery?.nextReviewAt || item?.nextReviewDate || core.searched_at,
+  };
+}
+
 function mapCloudRowToLocalVocab(row) {
+  const searchedAt = row.searched_at || row.updated_at || new Date().toISOString();
   return {
     id: row.id || `vocab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
     teks_asli: row.teks_asli,
@@ -34,13 +103,143 @@ function mapCloudRowToLocalVocab(row) {
     cara_baca: row.cara_baca || '',
     penggunaan: Array.isArray(row.penggunaan) ? row.penggunaan : [],
     catatan: row.catatan || '',
+    maknaFilosofis: row.makna_filosofis || '',
+    originalQuery: row.original_query || '',
     sourceType: row.source_type || 'standard',
     songMetadata: row.song_metadata || null,
-    timestamp: row.searched_at || row.updated_at || new Date().toISOString(),
-    status: 'learning',
-    reviewCount: 0,
-    nextReviewDate: row.searched_at || new Date().toISOString(),
+    timestamp: searchedAt,
+    status: row.mastery_status === 'mastered' ? 'mastered' : 'learning',
+    reviewCount: Number.isFinite(row.review_count) ? row.review_count : 0,
+    lastReviewedAt: row.last_reviewed_at || null,
+    nextReviewDate: row.next_review_at || searchedAt,
   };
+}
+
+export function mergeVocabHistoryLists(localItems = [], cloudItems = []) {
+  const byKey = new Map();
+
+  for (const item of Array.isArray(cloudItems) ? cloudItems : []) {
+    const key = getWordKey(item);
+    if (key && item?.arti) byKey.set(key, item);
+  }
+
+  for (const item of Array.isArray(localItems) ? localItems : []) {
+    const key = getWordKey(item);
+    if (!key || !item?.arti) continue;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, item);
+    } else {
+      const localTs = new Date(item.timestamp || 0).getTime();
+      const cloudTs = new Date(existing.timestamp || 0).getTime();
+      const primary = localTs >= cloudTs ? item : existing;
+      const secondary = localTs >= cloudTs ? existing : item;
+      byKey.set(key, {
+        ...secondary,
+        ...primary,
+        maknaFilosofis: primary.maknaFilosofis || secondary.maknaFilosofis || '',
+        originalQuery: primary.originalQuery || secondary.originalQuery || '',
+        catatan: primary.catatan || secondary.catatan || '',
+        penggunaan:
+          Array.isArray(primary.penggunaan) && primary.penggunaan.length > 0
+            ? primary.penggunaan
+            : Array.isArray(secondary.penggunaan)
+            ? secondary.penggunaan
+            : [],
+      });
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    const ta = new Date(a.timestamp || 0).getTime();
+    const tb = new Date(b.timestamp || 0).getTime();
+    return tb - ta;
+  });
+}
+
+export function mergeFavoriteWordLists(localFavs = [], cloudFavs = []) {
+  const seen = new Set();
+  const merged = [];
+  for (const raw of [...(Array.isArray(localFavs) ? localFavs : []), ...(Array.isArray(cloudFavs) ? cloudFavs : [])]) {
+    const k = normalizeVocabKey(raw);
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      merged.push(k);
+    }
+  }
+  return merged;
+}
+
+export function mergeVocabMasteryMaps(localMap = {}, cloudMap = {}) {
+  const merged = {};
+  const keys = new Set([
+    ...Object.keys(cloudMap && typeof cloudMap === 'object' ? cloudMap : {}),
+    ...Object.keys(localMap && typeof localMap === 'object' ? localMap : {}),
+  ]);
+
+  for (const rawKey of keys) {
+    const key = normalizeVocabKey(rawKey);
+    if (!key) continue;
+    const l = localMap?.[rawKey] || localMap?.[key];
+    const c = cloudMap?.[rawKey] || cloudMap?.[key];
+    if (!l && !c) continue;
+    if (!l) {
+      merged[key] = c;
+      continue;
+    }
+    if (!c) {
+      merged[key] = l;
+      continue;
+    }
+    const lCount = Number(l.reviewCount || 0);
+    const cCount = Number(c.reviewCount || 0);
+    const lTime = l.lastReviewedAt ? new Date(l.lastReviewedAt).getTime() : 0;
+    const cTime = c.lastReviewedAt ? new Date(c.lastReviewedAt).getTime() : 0;
+    const pick = lTime !== cTime ? (lTime > cTime ? l : c) : lCount >= cCount ? l : c;
+    merged[key] = {
+      status: pick.status === 'mastered' ? 'mastered' : 'learning',
+      reviewCount: Math.max(lCount, cCount),
+      lastReviewedAt: pick.lastReviewedAt || l.lastReviewedAt || c.lastReviewedAt || null,
+      nextReviewAt: pick.nextReviewAt || l.nextReviewAt || c.nextReviewAt || null,
+    };
+  }
+  return merged;
+}
+
+export function mergeChatSessionMaps(localMap = {}, cloudMap = {}, maxPerSession = 80) {
+  const merged = {};
+  const keys = new Set([
+    ...Object.keys(cloudMap && typeof cloudMap === 'object' ? cloudMap : {}),
+    ...Object.keys(localMap && typeof localMap === 'object' ? localMap : {}),
+  ]);
+
+  for (const key of keys) {
+    const cloudList = Array.isArray(cloudMap?.[key]) ? cloudMap[key] : [];
+    const localList = Array.isArray(localMap?.[key]) ? localMap[key] : [];
+    const byId = new Map();
+
+    for (const msg of [...cloudList, ...localList]) {
+      if (!msg || msg.isFallbackError || typeof msg.text !== 'string' || !msg.text.trim()) continue;
+      const msgKey = String(msg.id || `${msg.sender}:${msg.timestamp || ''}:${msg.text.slice(0, 48)}`);
+      const existing = byId.get(msgKey);
+      if (!existing) {
+        byId.set(msgKey, msg);
+      } else {
+        byId.set(msgKey, { ...existing, ...msg });
+      }
+    }
+
+    const sorted = Array.from(byId.values()).sort((a, b) => {
+      const ta = new Date(a.timestamp || 0).getTime();
+      const tb = new Date(b.timestamp || 0).getTime();
+      return ta - tb;
+    });
+
+    if (sorted.length > 0) {
+      merged[key] = sorted.slice(-maxPerSession);
+    }
+  }
+  return merged;
 }
 
 export function mergePracticeObjects(localProg, cloudProg) {
@@ -93,11 +292,22 @@ export function mergePracticeObjects(localProg, cloudProg) {
   const localDate = localProg?.lastActiveDate || '';
   const cloudDate = cloudProg?.lastActiveDate || '';
   const latestDate = localDate >= cloudDate ? localDate || null : cloudDate || null;
+  const localStreak = localProg?.streak || 0;
+  const cloudStreak = cloudProg?.streak || 0;
+  // Take streak from whichever device was active more recently (only max when dates match)
+  const mergedStreak =
+    localDate && cloudDate
+      ? localDate === cloudDate
+        ? Math.max(localStreak, cloudStreak)
+        : localDate > cloudDate
+        ? localStreak
+        : cloudStreak
+      : Math.max(localStreak, cloudStreak);
 
   return {
     levels: mergedLevels,
     prep: mergedPrep,
-    streak: Math.max(localProg?.streak || 0, cloudProg?.streak || 0),
+    streak: mergedStreak,
     lastActiveDate: latestDate,
   };
 }
@@ -156,12 +366,25 @@ export async function fetchOrCreateProfile(authUser) {
 
 /**
  * Gabungkan data lokal (Mode Tamu) dan data cloud saat login agar tidak ada progres yang hilang
+ * Melempar SyncError bila tabel cloud belum dibuat (PGRST205) atau akses gagal.
  */
 export async function mergeAndSyncUserData(userId) {
   if (!isSupabaseConfigured() || !supabase || !userId) return;
 
-  // 1. Gabung Riwayat Kosakata
+  const missingErrors = [];
+  const otherErrors = [];
+
   const localHistory = getVocabHistory() || [];
+  const localFavs = getFavoriteWords() || [];
+  const localMastery = getVocabMasteryMap() || {};
+  const localChats = getAllChatSessions() || {};
+  const localDrawerChats = getAllMayaDrawerChats() || {};
+
+  let favsFromHistory = [];
+  const masteryFromHistory = {};
+  let mergedHistory = localHistory;
+
+  // 1. Gabung Riwayat Kosakata
   const { data: cloudHistoryRows, error: historyError } = await supabase
     .from('user_vocab_history')
     .select('*')
@@ -171,54 +394,28 @@ export async function mergeAndSyncUserData(userId) {
 
   if (historyError) {
     console.warn('[UserSync] Pull history warning:', historyError.message);
+    if (isSchemaMissingError(historyError)) missingErrors.push(historyError);
+    else otherErrors.push(historyError);
   } else {
-    const byKey = new Map();
-
-    for (const row of cloudHistoryRows || []) {
-      const localShape = mapCloudRowToLocalVocab(row);
-      const key = getWordKey(localShape);
-      if (key) byKey.set(key, localShape);
-    }
-
-    for (const item of localHistory) {
-      const key = getWordKey(item);
-      if (!key) continue;
-      const existing = byKey.get(key);
-      if (!existing) {
-        byKey.set(key, item);
-      } else {
-        const localTs = new Date(item.timestamp || 0).getTime();
-        const cloudTs = new Date(existing.timestamp || 0).getTime();
-        if (localTs >= cloudTs) {
-          byKey.set(key, { ...existing, ...item });
-        }
+    const cloudVocabItems = (cloudHistoryRows || []).map((row) => {
+      const k = normalizeVocabKey(row.word_key || row.teks_asli);
+      if (k && row.is_favorite) favsFromHistory.push(k);
+      if (k && (row.mastery_status === 'mastered' || Number(row.review_count || 0) > 0 || row.last_reviewed_at)) {
+        masteryFromHistory[k] = {
+          status: row.mastery_status === 'mastered' ? 'mastered' : 'learning',
+          reviewCount: Number(row.review_count || 0),
+          lastReviewedAt: row.last_reviewed_at || null,
+          nextReviewAt: row.next_review_at || null,
+        };
       }
-    }
-
-    const mergedHistory = Array.from(byKey.values()).sort((a, b) => {
-      const ta = new Date(a.timestamp || 0).getTime();
-      const tb = new Date(b.timestamp || 0).getTime();
-      return tb - ta;
+      return mapCloudRowToLocalVocab(row);
     });
 
+    mergedHistory = mergeVocabHistoryLists(localHistory, cloudVocabItems);
     replaceVocabHistory(mergedHistory);
-
-    const rowsToPush = mergedHistory
-      .slice(0, 300)
-      .map((item) => mapLocalVocabToRow(userId, item))
-      .filter(Boolean);
-
-    if (rowsToPush.length > 0) {
-      const { error: upsertErr } = await supabase
-        .from('user_vocab_history')
-        .upsert(rowsToPush, { onConflict: 'user_id,word_key' });
-      if (upsertErr) {
-        console.warn('[UserSync] Push merged history warning:', upsertErr.message);
-      }
-    }
   }
 
-  // 2. Gabung Progres Latihan & PREP
+  // 2. Gabung Progres Latihan, Speaking PREP/Critique & Streak
   const localProgress = getPracticeProgress();
   const { data: cloudPracticeRow, error: practiceError } = await supabase
     .from('user_practice_progress')
@@ -228,6 +425,8 @@ export async function mergeAndSyncUserData(userId) {
 
   if (practiceError && practiceError.code !== 'PGRST116') {
     console.warn('[UserSync] Pull practice warning:', practiceError.message);
+    if (isSchemaMissingError(practiceError)) missingErrors.push(practiceError);
+    else otherErrors.push(practiceError);
   } else {
     const cloudProgress = cloudPracticeRow
       ? {
@@ -256,23 +455,120 @@ export async function mergeAndSyncUserData(userId) {
       );
     if (upsertPracticeErr) {
       console.warn('[UserSync] Push practice warning:', upsertPracticeErr.message);
+      if (isSchemaMissingError(upsertPracticeErr)) missingErrors.push(upsertPracticeErr);
+      else otherErrors.push(upsertPracticeErr);
     }
+  }
+
+  // 3. Gabung Favorit, Mastery SRS, & Riwayat Chat Kak Maya
+  let mergedFavs = mergeFavoriteWordLists(localFavs, favsFromHistory);
+  let mergedMastery = mergeVocabMasteryMaps(localMastery, masteryFromHistory);
+  let mergedChats = localChats;
+  let mergedDrawerChats = localDrawerChats;
+
+  const { data: learningRow, error: learningError } = await supabase
+    .from('user_learning_state')
+    .select('*')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (learningError && learningError.code !== 'PGRST116') {
+    console.warn('[UserSync] Pull learning state warning:', learningError.message);
+    if (isSchemaMissingError(learningError)) missingErrors.push(learningError);
+    else otherErrors.push(learningError);
+  } else {
+    const cloudFavs = Array.isArray(learningRow?.favorites) ? learningRow.favorites : [];
+    const cloudMastery =
+      learningRow?.mastery && typeof learningRow.mastery === 'object' ? learningRow.mastery : {};
+    const cloudChats =
+      learningRow?.chat_sessions && typeof learningRow.chat_sessions === 'object'
+        ? learningRow.chat_sessions
+        : {};
+    const cloudDrawer =
+      learningRow?.drawer_chats && typeof learningRow.drawer_chats === 'object'
+        ? learningRow.drawer_chats
+        : {};
+
+    mergedFavs = mergeFavoriteWordLists(mergedFavs, cloudFavs);
+    mergedMastery = mergeVocabMasteryMaps(mergedMastery, cloudMastery);
+    mergedChats = mergeChatSessionMaps(localChats, cloudChats, 80);
+    mergedDrawerChats = mergeChatSessionMaps(localDrawerChats, cloudDrawer, 60);
+
+    replaceVocabFavorites(mergedFavs, 'cloud_sync');
+    replaceVocabMasteryMap(mergedMastery, 'cloud_sync');
+    replaceAllChatSessions(mergedChats, 'cloud_sync');
+    replaceAllMayaDrawerChats(mergedDrawerChats, 'cloud_sync');
+
+    const { error: upsertStateErr } = await supabase.from('user_learning_state').upsert(
+      {
+        user_id: userId,
+        favorites: mergedFavs,
+        mastery: mergedMastery,
+        chat_sessions: mergedChats,
+        drawer_chats: mergedDrawerChats,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+    if (upsertStateErr) {
+      console.warn('[UserSync] Push learning state warning:', upsertStateErr.message);
+      if (isSchemaMissingError(upsertStateErr)) missingErrors.push(upsertStateErr);
+      else otherErrors.push(upsertStateErr);
+    }
+  }
+
+  // Push merged vocab history back (include latest fav/mastery metadata)
+  if (!historyError) {
+    try {
+      await pushVocabHistoryToCloud(userId, mergedHistory, {
+        favSet: new Set(mergedFavs),
+        masteryMap: mergedMastery,
+      });
+    } catch (err) {
+      if (isSchemaMissingError(err?.originalError || err)) missingErrors.push(err);
+      else otherErrors.push(err);
+    }
+  }
+
+  if (missingErrors.length > 0) {
+    throw createSyncError(
+      missingErrors[0],
+      'Tabel cloud belum terpasang lengkap di Supabase.'
+    );
+  }
+  if (otherErrors.length > 0) {
+    throw createSyncError(otherErrors[0]);
   }
 }
 
-export async function pushVocabHistoryToCloud(userId, items) {
+export async function pushVocabHistoryToCloud(userId, items, metaOverride = null) {
   if (!isSupabaseConfigured() || !supabase || !userId || !Array.isArray(items)) return;
+  const favSet = metaOverride?.favSet || new Set(getFavoriteWords());
+  const masteryMap = metaOverride?.masteryMap || getVocabMasteryMap();
+
   const rows = items
-    .slice(0, 50)
-    .map((item) => mapLocalVocabToRow(userId, item))
+    .slice(0, 200)
+    .map((item) => mapLocalVocabToRow(userId, item, favSet, masteryMap))
     .filter(Boolean);
   if (rows.length === 0) return;
 
   const { error } = await supabase
     .from('user_vocab_history')
     .upsert(rows, { onConflict: 'user_id,word_key' });
+
   if (error) {
+    // Jika kolom SRS/filosofis belum ditambahkan di tabel lama, tetap simpan kolom inti lalu laporkan peringatan skema
+    if (isSchemaMissingError(error) && /column|PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`)) {
+      const coreRows = items
+        .slice(0, 200)
+        .map((item) => mapLocalVocabToCoreRow(userId, item))
+        .filter(Boolean);
+      if (coreRows.length > 0) {
+        await supabase.from('user_vocab_history').upsert(coreRows, { onConflict: 'user_id,word_key' });
+      }
+    }
     console.warn('[UserSync] Push vocab item warning:', error.message);
+    throw createSyncError(error);
   }
 }
 
@@ -285,6 +581,7 @@ export async function deleteCloudVocabItem(userId, wordKey) {
     .eq('word_key', String(wordKey).trim().toLowerCase());
   if (error) {
     console.warn('[UserSync] Delete cloud vocab warning:', error.message);
+    throw createSyncError(error);
   }
 }
 
@@ -296,6 +593,7 @@ export async function clearCloudVocabHistory(userId) {
     .eq('user_id', userId);
   if (error) {
     console.warn('[UserSync] Clear cloud vocab warning:', error.message);
+    throw createSyncError(error);
   }
 }
 
@@ -314,6 +612,42 @@ export async function pushPracticeProgressToCloud(userId, progress) {
   );
   if (error) {
     console.warn('[UserSync] Push practice warning:', error.message);
+    throw createSyncError(error);
+  }
+}
+
+export async function pushLearningStateToCloud(userId, stateOverride = null) {
+  if (!isSupabaseConfigured() || !supabase || !userId) return;
+  const favorites = Array.isArray(stateOverride?.favorites)
+    ? stateOverride.favorites
+    : getFavoriteWords();
+  const mastery =
+    stateOverride?.mastery && typeof stateOverride.mastery === 'object'
+      ? stateOverride.mastery
+      : getVocabMasteryMap();
+  const chat_sessions =
+    stateOverride?.chatSessions && typeof stateOverride.chatSessions === 'object'
+      ? stateOverride.chatSessions
+      : getAllChatSessions();
+  const drawer_chats =
+    stateOverride?.drawerChats && typeof stateOverride.drawerChats === 'object'
+      ? stateOverride.drawerChats
+      : getAllMayaDrawerChats();
+
+  const { error } = await supabase.from('user_learning_state').upsert(
+    {
+      user_id: userId,
+      favorites,
+      mastery,
+      chat_sessions,
+      drawer_chats,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' }
+  );
+  if (error) {
+    console.warn('[UserSync] Push learning state warning:', error.message);
+    throw createSyncError(error);
   }
 }
 

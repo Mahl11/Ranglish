@@ -6,6 +6,7 @@ import VocabLookup from "./components/VocabLookup";
 import QuickVocabDrawer from "./components/QuickVocabDrawer";
 import SettingsModal from "./components/SettingsModal";
 import AuthModal from "./components/AuthModal";
+import AccountProfileModal from "./components/AccountProfileModal";
 import PointerEffects from "./components/PointerEffects";
 import { useAuth } from "./context/AuthContext";
 import { getVocabHistory } from "./services/storage";
@@ -32,7 +33,7 @@ function TabLoadingFallback() {
 }
 
 export default function App() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isRecoveryMode } = useAuth();
   const [activeTab, setActiveTab] = useState("vocab");
   const [historyCount, setHistoryCount] = useState(() => getVocabHistory().length);
   const [streakCount, setStreakCount] = useState(() =>
@@ -46,12 +47,19 @@ export default function App() {
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   useEffect(() => {
     if (activeTab === "admin" && !isAdmin) {
       setActiveTab("vocab");
     }
   }, [activeTab, isAdmin]);
+
+  useEffect(() => {
+    if (isRecoveryMode) {
+      setIsAuthModalOpen(true);
+    }
+  }, [isRecoveryMode]);
 
   const refreshHistoryCount = () => {
     const history = getVocabHistory();
@@ -92,7 +100,7 @@ export default function App() {
 
   const handleSelectVocabFromHistory = (item) => {
     if (!item) return;
-    const targetWord = item.teks_asli || item.word || "";
+    const targetWord = item.teks_asli || item.word || item.focusPhrase || "";
     try {
       localStorage.setItem(
         "ranglish_last_search",
@@ -106,6 +114,11 @@ export default function App() {
       console.error("Error saving selected vocab to last search:", e);
     }
     setActiveTab("vocab");
+    window.dispatchEvent(
+      new CustomEvent("ranglish_select_vocab", {
+        detail: { item, targetWord },
+      })
+    );
   };
 
   return (
@@ -120,6 +133,7 @@ export default function App() {
         prepDoneCount={prepDoneCount}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenProfile={() => setIsProfileModalOpen(true)}
       />
 
       {/* Mobile Top Header (visible only on mobile) */}
@@ -127,6 +141,7 @@ export default function App() {
         streakCount={streakCount}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenProfile={() => setIsProfileModalOpen(true)}
         onSelectTab={setActiveTab}
       />
 
@@ -190,6 +205,11 @@ export default function App() {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
+      />
+      <AccountProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        onNavigateTab={setActiveTab}
       />
       <PointerEffects />
     </div>

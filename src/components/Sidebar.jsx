@@ -57,8 +57,9 @@ export default function Sidebar({
   prepDoneCount = 0,
   onOpenSettings,
   onOpenAuth,
+  onOpenProfile,
 }) {
-  const { user, profile, isAdmin, isAuthenticated, syncStatus, signOut } = useAuth();
+  const { user, profile, isAdmin, isAuthenticated, syncStatus, syncError, signOut } = useAuth();
   const [currentTheme, setCurrentTheme] = useState('standar');
   const [activeEffectCount, setActiveEffectCount] = useState(0);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
@@ -154,7 +155,7 @@ export default function Sidebar({
   const indicatorIndex = currentTheme === 'malam' ? 1 : currentTheme === 'kalem' ? 2 : 0;
 
   return (
-    <aside className="hidden lg:flex flex-col w-[240px] h-screen sticky top-0 theme-bg-sidebar border-r theme-border p-5 shrink-0 select-none z-30 transition-colors">
+    <aside className="hidden lg:flex flex-col w-[240px] h-screen sticky top-0 overflow-y-auto theme-bg-sidebar border-r theme-border p-5 shrink-0 select-none z-30 transition-colors">
       {/* Brand Header */}
       <div className="flex items-center gap-3 px-1 pb-5 mb-2 border-b theme-border-subtle">
         <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] flex items-center justify-center font-extrabold text-lg text-white shrink-0 shadow-md shadow-indigo-500/20 hover:rotate-6 transition-transform duration-200">
@@ -195,6 +196,8 @@ export default function Sidebar({
           return (
             <button
               key={item.id}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => {
                 if (item.id !== activeTab) playSfx('click');
                 setActiveTab(item.id);
@@ -243,8 +246,13 @@ export default function Sidebar({
       <div className="mt-auto pt-4 border-t theme-border-subtle space-y-2.5">
         {/* Account / Guest Status */}
         {isAuthenticated ? (
-          <div className="px-3 py-2 rounded-2xl theme-bg-subtle border theme-border flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="px-2.5 py-2 rounded-2xl theme-bg-subtle border theme-border flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenProfile?.()}
+              title="Lihat profil dan jejak belajar akun"
+              className="flex items-center gap-2 min-w-0 flex-1 text-left rounded-xl hover:opacity-90 transition cursor-pointer"
+            >
               <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-[#5842f5] to-[#f59e0b] text-white text-xs font-black flex items-center justify-center shrink-0">
                 {(profile?.display_name || user?.email || 'P').charAt(0).toUpperCase()}
               </div>
@@ -264,17 +272,23 @@ export default function Sidebar({
                   </span>
                 </div>
                 <p className="text-[10px] theme-text-muted flex items-center gap-1">
-                  <Cloud className="w-2.5 h-2.5 text-[#5842f5]" />
+                  <Cloud
+                    className={`w-2.5 h-2.5 ${
+                      syncStatus === 'error' ? 'text-amber-500' : 'text-[#5842f5]'
+                    }`}
+                  />
                   <span>
                     {syncStatus === 'syncing'
                       ? 'Sinkron...'
                       : syncStatus === 'error'
-                      ? 'Offline'
-                      : 'Tersinkron'}
+                      ? syncError === 'SCHEMA_MISSING'
+                        ? 'Setup DB'
+                        : 'Sync Gagal'
+                      : 'Jejak & Sync'}
                   </span>
                 </p>
               </div>
-            </div>
+            </button>
             <button
               type="button"
               onClick={signOut}

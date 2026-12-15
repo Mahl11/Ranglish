@@ -112,12 +112,29 @@ CREATE TABLE IF NOT EXISTS public.user_vocab_history (
   cara_baca text DEFAULT '',
   penggunaan jsonb NOT NULL DEFAULT '[]'::jsonb,
   catatan text DEFAULT '',
+  makna_filosofis text DEFAULT '',
+  original_query text DEFAULT '',
   source_type text DEFAULT 'standard',
   song_metadata jsonb,
+  is_favorite boolean NOT NULL DEFAULT false,
+  mastery_status text NOT NULL DEFAULT 'learning',
+  review_count integer NOT NULL DEFAULT 0,
+  last_reviewed_at text,
+  next_review_at text,
   searched_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, word_key)
 );
+
+-- Pastikan kolom tambahan tersedia jika tabel user_vocab_history sudah dibuat versi sebelumnya
+ALTER TABLE public.user_vocab_history
+  ADD COLUMN IF NOT EXISTS makna_filosofis text DEFAULT '',
+  ADD COLUMN IF NOT EXISTS original_query text DEFAULT '',
+  ADD COLUMN IF NOT EXISTS is_favorite boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS mastery_status text NOT NULL DEFAULT 'learning',
+  ADD COLUMN IF NOT EXISTS review_count integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_reviewed_at text,
+  ADD COLUMN IF NOT EXISTS next_review_at text;
 
 CREATE INDEX IF NOT EXISTS idx_user_vocab_history_user_time
   ON public.user_vocab_history (user_id, searched_at DESC);
@@ -184,6 +201,42 @@ CREATE POLICY "practice_progress_insert_own"
 DROP POLICY IF EXISTS "practice_progress_update_own" ON public.user_practice_progress;
 CREATE POLICY "practice_progress_update_own"
   ON public.user_practice_progress
+  FOR UPDATE
+  TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+-- ============================================================================
+-- 3B. TABEL STATUS BELAJAR TAMBAHAN (FAVORIT, MASTERY SRS, & CHAT KAK MAYA)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.user_learning_state (
+  user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  favorites jsonb NOT NULL DEFAULT '[]'::jsonb,
+  mastery jsonb NOT NULL DEFAULT '{}'::jsonb,
+  chat_sessions jsonb NOT NULL DEFAULT '{}'::jsonb,
+  drawer_chats jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.user_learning_state ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "learning_state_select_own_or_admin" ON public.user_learning_state;
+CREATE POLICY "learning_state_select_own_or_admin"
+  ON public.user_learning_state
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id OR public.is_admin());
+
+DROP POLICY IF EXISTS "learning_state_insert_own" ON public.user_learning_state;
+CREATE POLICY "learning_state_insert_own"
+  ON public.user_learning_state
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "learning_state_update_own" ON public.user_learning_state;
+CREATE POLICY "learning_state_update_own"
+  ON public.user_learning_state
   FOR UPDATE
   TO authenticated
   USING (auth.uid() = user_id)

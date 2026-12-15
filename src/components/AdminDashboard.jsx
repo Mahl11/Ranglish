@@ -44,6 +44,7 @@ export default function AdminDashboard() {
   const loadAllAdminData = async (searchQuery = vocabSearch) => {
     setIsLoading(true);
     setActionMsg(null);
+    setEditingId(null);
     try {
       const [stats, vocabs, users] = await Promise.all([
         fetchAdminOverview(),
@@ -84,6 +85,7 @@ export default function AdminDashboard() {
   const handleSearchSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
+    setEditingId(null);
     try {
       const vocabs = await fetchAdminVocabBank({ search: vocabSearch, limit: 60 });
       setVocabList(vocabs);
@@ -104,13 +106,26 @@ export default function AdminDashboard() {
   };
 
   const handleSaveEditVocab = async (id) => {
+    if (!editForm.arti.trim()) {
+      setActionMsg({ type: 'error', text: 'Arti Bahasa Indonesia wajib diisi dan tidak boleh kosong.' });
+      return;
+    }
+    if (isLoading) return;
+    setIsLoading(true);
     try {
-      const updated = await updateAdminVocabItem(id, editForm);
+      const updated = await updateAdminVocabItem(id, {
+        ...editForm,
+        arti: editForm.arti.trim(),
+        cara_baca: editForm.cara_baca.trim(),
+        catatan: editForm.catatan.trim(),
+      });
       setVocabList((prev) => prev.map((v) => (v.id === id ? updated : v)));
       setEditingId(null);
       setActionMsg({ type: 'success', text: 'Entri kamus berhasil diperbarui.' });
     } catch (err) {
       setActionMsg({ type: 'error', text: err?.message || 'Gagal memperbarui kamus.' });
+    } finally {
+      setIsLoading(false);
     }
   };
 
