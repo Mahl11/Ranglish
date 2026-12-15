@@ -25,11 +25,11 @@ import {
 } from 'lucide-react';
 import {
   getSettings,
-  saveSettings,
   DEFAULT_MODELS,
   getAppTheme,
   setAppTheme,
 } from '../services/storage';
+import { useAuth } from '../context/AuthContext';
 import {
   AUDIO_SETTINGS_EVENT,
   BGM_TRACKS,
@@ -450,17 +450,13 @@ function PointerPreviewSandbox({ pointerSettings, reducedMotion }) {
   );
 }
 
-export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
-  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODELS[0].id);
-  const [customModel, setCustomModel] = useState('');
-  const [isCustom, setIsCustom] = useState(false);
+export default function SettingsModal({ isOpen, onClose }) {
+  const { isAdmin } = useAuth();
   const [selectedTheme, setSelectedTheme] = useState(() => getAppTheme());
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   const [pointerSettings, setPointerSettings] = useState(DEFAULT_POINTER_EFFECTS);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
-  const saveTimerRef = useRef(null);
 
   useEffect(() => {
     setPointerSettings(getPointerEffectsSettings());
@@ -512,15 +508,6 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     const current = getSettings();
     setSelectedTheme(current.theme || getAppTheme());
 
-    const isPredefined = DEFAULT_MODELS.some((m) => m.id === current.model);
-    if (isPredefined) {
-      setSelectedModel(current.model);
-      setIsCustom(false);
-    } else if (current.model) {
-      setIsCustom(true);
-      setCustomModel(current.model);
-    }
-
     setPointerSettings(getPointerEffectsSettings());
     setReducedMotion(getPrefersReducedMotion());
     setAudioState(getAudioRuntimeState());
@@ -536,10 +523,6 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, onClose]);
@@ -564,24 +547,6 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
   const handleResetPointerEffects = () => {
     const updated = resetPointerEffectsSettings();
     setPointerSettings(updated);
-  };
-
-  const handleSave = (e) => {
-    e.preventDefault();
-    if (savedSuccess) return;
-    const finalModel = isCustom ? customModel.trim() : selectedModel;
-    saveSettings({
-      model: finalModel || DEFAULT_MODELS[0].id,
-      theme: selectedTheme,
-    });
-
-    setSavedSuccess(true);
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      setSavedSuccess(false);
-      if (onSaveSuccess) onSaveSuccess();
-      onClose?.();
-    }, 400);
   };
 
   const masterDisabled = reducedMotion;
@@ -611,7 +576,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
             <div>
               <h2 className="font-extrabold text-lg theme-text-main">Pengaturan Ranglish</h2>
               <p className="text-xs theme-text-muted font-medium">
-                Tema warna, model AI, dan efek pointer
+                Tema warna, audio belajar, dan efek pointer
               </p>
             </div>
           </div>
@@ -625,7 +590,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0 text-sm">
+        <div className="flex flex-col flex-1 min-h-0 text-sm">
           <div className="flex-1 overflow-y-auto p-5 sm:px-6 space-y-5">
             {/* SECTION 1: TEMA TAMPILAN */}
             <div className="space-y-2.5">
@@ -696,51 +661,39 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
               </div>
             </div>
 
-            {/* SECTION 2: MODEL LLM */}
-            <div className="space-y-2 pt-3 border-t theme-border-subtle">
-              <label className="text-xs font-extrabold theme-text-main uppercase tracking-wider flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-[#5842f5]" />
-                <span>Pilih Model LLM</span>
-              </label>
+            {/* SECTION 2: SMART AI AUTO-ROUTING */}
+            <div className="space-y-2.5 pt-3 border-t theme-border-subtle">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold theme-text-main uppercase tracking-wider flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-[#5842f5]" />
+                  <span>Kecerdasan AI Otomatis</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                  <Check className="w-3 h-3" />
+                  <span>Auto-Failover Aktif</span>
+                </span>
+              </div>
 
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {DEFAULT_MODELS.map((model, idx) => (
-                  <label
-                    key={model.id}
-                    className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition ${
-                      !isCustom && selectedModel === model.id
-                        ? 'bg-[#5842f5]/15 border-[#5842f5]/50 theme-text-main font-bold'
-                        : 'theme-bg-subtle theme-border theme-text-muted hover:theme-text-main'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2">
-                      <input
-                        type="radio"
-                        name="modelOption"
-                        checked={!isCustom && selectedModel === model.id}
-                        onChange={() => {
-                          setSelectedModel(model.id);
-                          setIsCustom(false);
-                        }}
-                        className="text-[#5842f5] focus:ring-[#5842f5]"
-                      />
-                      <span>{model.name}</span>
-                    </div>
-                    {idx === 0 ? (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-extrabold border border-indigo-500/30 shrink-0">
-                        PRIMARY
-                      </span>
-                    ) : model.id.includes('gemini') && !model.id.includes('/') ? (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/20 text-sky-600 dark:text-sky-400 font-extrabold border border-sky-500/30 shrink-0">
-                        FREE · GEMINI
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 font-extrabold border border-emerald-500/30 shrink-0">
-                        FREE
-                      </span>
-                    )}
-                  </label>
-                ))}
+              <div className="p-3.5 rounded-2xl theme-bg-subtle border theme-border space-y-2">
+                <p className="text-xs font-bold theme-text-main leading-relaxed">
+                  Ranglish otomatis memilih model AI terbaik &amp; tercepat untuk belajar bahasa Inggris, lalu langsung berpindah ke model cadangan bila server utama sedang sibuk atau mencapai limit.
+                </p>
+                <p className="text-[11px] theme-text-muted">
+                  Tidak perlu mengatur model manual—pencarian kamus, speaking, dan Kak Maya selalu mencari jalur paling responsif.
+                </p>
+
+                {isAdmin && (
+                  <details className="pt-1.5 border-t theme-border-subtle">
+                    <summary className="text-[11px] font-bold text-[#5842f5] cursor-pointer select-none">
+                      Rantai Prioritas Server (Admin)
+                    </summary>
+                    <ol className="mt-1.5 space-y-1 text-[10.5px] theme-text-muted list-decimal pl-4">
+                      {DEFAULT_MODELS.map((m) => (
+                        <li key={m.id}>{m.name}</li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
               </div>
             </div>
 
@@ -1124,32 +1077,17 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
           {/* Footer */}
           <div className="flex items-center justify-between gap-2.5 px-5 sm:px-6 py-3.5 border-t theme-border-subtle shrink-0 theme-bg-card">
             <p className="text-[11.5px] theme-text-muted font-medium">
-              Tema dan efek berlaku langsung.
+              Tema, audio, dan efek berlaku langsung.
             </p>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold theme-text-muted hover:theme-text-main hover:theme-bg-subtle transition cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-[#5842f5] hover:bg-[#4338ca] text-white transition flex items-center gap-1.5 shadow-md shadow-indigo-500/20 cursor-pointer"
-              >
-                {savedSuccess ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-white" />
-                    <span>Tersimpan!</span>
-                  </>
-                ) : (
-                  <span>Simpan Model</span>
-                )}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2 rounded-xl text-xs font-extrabold bg-[#5842f5] hover:bg-[#4338ca] text-white transition shadow-md shadow-indigo-500/20 cursor-pointer"
+            >
+              Selesai
+            </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>,
     document.body

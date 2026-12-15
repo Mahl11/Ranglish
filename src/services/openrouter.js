@@ -878,14 +878,13 @@ export const lookupVocabulary = async (text, options = {}) => {
     }
   }
 
-  // Not in built-in dictionary: Follow STRICT sequential priority:
-  // STEP 1: Always try AI first via /api/lookup with 7000ms timeout
-  const activeModel = model || "openrouter/free";
+  // Not in built-in dictionary: let server Smart Auto-Failover select the fastest healthy LLM tier
+  const activeModel = model && model !== "auto" ? model : "auto";
   let rawContent = null;
   let aiErrorReason = null;
 
   console.log(
-    `[Ranglish Engine] [AI-First] Calling AI model (${activeModel}) for: "${clean}" (Timeout 11500ms)...`,
+    `[Ranglish Engine] [AI-First] Calling AI (${activeModel}) for: "${clean}" (Timeout 11500ms)...`,
   );
 
   try {
@@ -1132,7 +1131,7 @@ export const lookupWordBreakdown = async (text) => {
   if (!clean) return [];
 
   const { model } = getSettings();
-  const activeModel = model || "openrouter/free";
+  const activeModel = model && model !== "auto" ? model : "auto";
 
   try {
     const controller = new AbortController();

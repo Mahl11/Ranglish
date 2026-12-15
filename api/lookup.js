@@ -1,3 +1,12 @@
+import {
+  GEMINI_MODELS,
+  GROQ_MODELS,
+  OPENROUTER_FREE_MODELS,
+  prioritizeHealthyModels,
+  markModelUnhealthy,
+  clearModelCooldown,
+} from "./_lib/llmHealth.js";
+
 // In-memory rate limiting store: IP -> array of timestamps (ms)
 const requestLog = new Map();
 
@@ -28,18 +37,11 @@ function checkRateLimit(ip) {
  * Call Google Gemini API directly with Native JSON Schema support.
  */
 async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "") {
-  const baseModels = [
-    "gemini-3.5-flash-lite",
-    "gemini-flash-lite-latest",
-    "gemini-3.1-flash-lite-preview",
-  ];
-  const models =
-    preferredModel &&
-    typeof preferredModel === "string" &&
-    preferredModel.startsWith("gemini-") &&
-    !preferredModel.includes("/")
-      ? [preferredModel, ...baseModels.filter((m) => m !== preferredModel)]
-      : baseModels;
+  const models = prioritizeHealthyModels(
+    GEMINI_MODELS,
+    preferredModel,
+    (m) => m.startsWith("gemini-") && !m.includes("/")
+  );
 
   for (const model of models) {
     const controller = new AbortController();
@@ -80,6 +82,7 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
         const data = await response.json();
         const candidateText = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (candidateText) {
+          clearModelCooldown(model);
           return {
             success: true,
             model,
@@ -88,9 +91,12 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
         }
       } else if (response.status === 401 || response.status === 403) {
         break;
+      } else {
+        markModelUnhealthy(model, response.status);
       }
-    } catch (err) {
+    } catch {
       clearTimeout(timeoutId);
+      markModelUnhealthy(model, 504);
     }
   }
 
@@ -99,7 +105,7 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
 
 async function callGroqLookup({ messages, temperature, max_tokens, groqKey }) {
   if (!groqKey || !groqKey.trim()) return { ok: false };
-  const groqModels = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+  const groqModels = prioritizeHealthyModels(GROQ_MODELS);
 
   for (const groqModel of groqModels) {
     const controller = new AbortController();
@@ -126,14 +132,17 @@ async function callGroqLookup({ messages, temperature, max_tokens, groqKey }) {
       const data = await response.json().catch(() => null);
       const content = data?.choices?.[0]?.message?.content;
       if (response.ok && typeof content === "string" && content.trim().length > 0) {
+        clearModelCooldown(groqModel);
         return { ok: true, data };
       }
 
-      if (response.status === 401 || response.status === 403 || response.status === 429) {
+      if (response.status === 401 || response.status === 403) {
         break;
       }
+      markModelUnhealthy(groqModel, response.status);
     } catch {
       clearTimeout(timeoutId);
+      markModelUnhealthy(groqModel, 504);
     }
   }
 
@@ -148,19 +157,11 @@ async function callOpenRouterCascade({
   openrouterKey,
   origin,
 }) {
-  const baseFreeModels = [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "google/gemma-4-31b-it:free",
-    "openrouter/free",
-  ];
-  const isPreferredOpenRouter =
-    typeof preferredModel === "string" &&
-    preferredModel.includes("/") &&
-    (preferredModel.endsWith(":free") || preferredModel === "openrouter/free");
-
-  const candidates = isPreferredOpenRouter
-    ? [preferredModel, ...baseFreeModels.filter((m) => m !== preferredModel)]
-    : baseFreeModels;
+  const candidates = prioritizeHealthyModels(
+    OPENROUTER_FREE_MODELS,
+    preferredModel,
+    (m) => m.includes("/") && (m.endsWith(":free") || m === "openrouter/free")
+  );
 
   let lastStatus = 500;
   let lastErrorData = null;
@@ -196,6 +197,7 @@ async function callOpenRouterCascade({
       const content = data?.choices?.[0]?.message?.content;
 
       if (response.ok && typeof content === "string" && content.trim().length > 0) {
+        clearModelCooldown(candidateModel);
         return { ok: true, data };
       }
 
@@ -210,8 +212,10 @@ async function callOpenRouterCascade({
       ) {
         break;
       }
+      markModelUnhealthy(candidateModel, response.status);
     } catch (err) {
       clearTimeout(timeoutId);
+      markModelUnhealthy(candidateModel, err.name === "AbortError" ? 504 : 503);
       if (err.name === "AbortError") {
         lastStatus = 504;
         lastErrorData = { error: `OpenRouter API timeout (${candidateModel})` };
@@ -309,16 +313,17 @@ export default async function handler(req, res) {
     req.headers.referer ||
     "https://ranglish.vercel.app";
 
+  const explicitModel = typeof model === "string" && model.trim() && model.trim() !== "auto" ? model.trim() : "";
   const prefersOpenRouter =
-    typeof model === "string" &&
-    model.includes("/") &&
-    (model.endsWith(":free") || model === "openrouter/free");
+    Boolean(explicitModel) &&
+    explicitModel.includes("/") &&
+    (explicitModel.endsWith(":free") || explicitModel === "openrouter/free");
 
-  // If user explicitly chose an OpenRouter model, try it first, then fall back to Gemini -> Groq
+  // If explicitly overridden to an OpenRouter model, try it first, otherwise run Smart Tier 1 -> 2 -> 3
   if (prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
     const orFirst = await callOpenRouterCascade({
       messages,
-      preferredModel: model,
+      preferredModel: explicitModel,
       temperature,
       max_tokens,
       openrouterKey,
@@ -332,7 +337,7 @@ export default async function handler(req, res) {
   // 4. PRIORITY 1: Google Gemini API
   if (geminiKey && geminiKey.trim()) {
     try {
-      const geminiResult = await callGemini(systemMessage, userMessage, geminiKey.trim(), model);
+      const geminiResult = await callGemini(systemMessage, userMessage, geminiKey.trim(), explicitModel);
       if (geminiResult.success) {
         return res.status(200).json({
           provider: "gemini",
@@ -370,7 +375,7 @@ export default async function handler(req, res) {
   if (!prefersOpenRouter && openrouterKey && openrouterKey.trim()) {
     const orFallback = await callOpenRouterCascade({
       messages,
-      preferredModel: model,
+      preferredModel: explicitModel,
       temperature,
       max_tokens,
       openrouterKey,

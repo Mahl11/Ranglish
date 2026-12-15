@@ -5,6 +5,7 @@ const FAVORITES_KEY = 'ranglish_vocab_favorites';
 const MASTERY_KEY = 'ranglish_vocab_mastery';
 
 export const VOCAB_META_EVENT = 'ranglish_vocab_meta_changed';
+export const AUTO_MODEL_ID = 'auto';
 
 export const normalizeVocabKey = (word) => String(word || '').trim().toLowerCase();
 
@@ -34,12 +35,11 @@ export const stripTemplateContamination = (text) => {
 };
 
 export const getSettings = () => {
-  const envModel = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_OPENROUTER_MODEL) || DEFAULT_MODELS[0].id;
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
     return {
-      apiKey: '',
-      model: envModel,
-      theme: 'light',
+      apiKey: null,
+      model: AUTO_MODEL_ID,
+      theme: 'standar',
       customPrompt: ''
     };
   }
@@ -48,33 +48,15 @@ export const getSettings = () => {
     const data = localStorage.getItem(SETTINGS_KEY);
     if (data) {
       const parsed = JSON.parse(data);
-      let model = parsed.model || envModel;
-      
-      // Auto-migrate broken or deprecated model names to fastest live free model
-      if (
-        model.includes('gemini-2.5') ||
-        model.includes('gemini-2.0') ||
-        model.includes('gemma-2-9b') ||
-        model.includes('llama-3.3') ||
-        model.includes('qwen-2.5') ||
-        model.includes('mistral-7b') ||
-        model.includes('3.2-3b') ||
-        model.includes('3.1-8b') ||
-        model.includes('gemini-3.6') ||
-        model.includes('minimax')
-      ) {
-        model = DEFAULT_MODELS[0].id;
-      }
-
       const theme = parsed.theme || 'standar';
       const pointerEffect = VALID_POINTER_EFFECTS.includes(parsed.pointerEffect)
         ? parsed.pointerEffect
         : 'none';
 
       return {
-        // API key kini sepenuhnya dikelola di server melalui serverless proxy /api/lookup
+        // API key dan pemilihan/failover LLM kini dikelola otomatis di server
         apiKey: null,
-        model: model || DEFAULT_MODELS[0].id,
+        model: AUTO_MODEL_ID,
         theme: theme,
         pointerEffect,
       };
@@ -84,7 +66,7 @@ export const getSettings = () => {
   }
   return {
     apiKey: null,
-    model: envModel,
+    model: AUTO_MODEL_ID,
     theme: 'standar',
     pointerEffect: 'none',
   };
