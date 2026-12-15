@@ -909,7 +909,9 @@ export function saveAudioSettings(patch = {}) {
   }
 
   if (typeof window !== 'undefined') {
-    if (next.bgmEnabled && (!isBgmPlaying || activeTrackId !== next.bgmTrackId)) {
+    const toggledOn = 'bgmEnabled' in patch && next.bgmEnabled;
+    const switchedTrack = 'bgmTrackId' in patch && next.bgmEnabled && activeTrackId !== next.bgmTrackId;
+    if (next.bgmEnabled && (toggledOn || switchedTrack) && (!isBgmPlaying || activeTrackId !== next.bgmTrackId)) {
       startBgm(next.bgmTrackId);
       return getAudioSettings();
     }

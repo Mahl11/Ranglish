@@ -229,6 +229,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
   };
   const searchContainerRef = useRef(null);
   const wordBreakdownRef = useRef(null);
+  const lookupSeqRef = useRef(0);
   const [loadingProgressMessage, setLoadingProgressMessage] = useState(
     "Lagi menghubungkan ke AI tutor...",
   );
@@ -261,13 +262,32 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
     }
 
     const syncVault = () => refreshVaultMeta();
+    const handleSelectVocab = (e) => {
+      const selected = e.detail?.item;
+      const targetWord = e.detail?.targetWord || selected?.teks_asli || selected?.word || selected?.focusPhrase || "";
+      if (!targetWord) return;
+      stopSpeech();
+      setIsAudioPlaying(false);
+      setPlayingExampleIndex(null);
+      setWordBreakdown([]);
+      setHasGeneratedBreakdown(false);
+      setInputText(targetWord);
+      setSearchedWord(targetWord);
+      if (selected && (selected.arti || selected.fullTranslation)) {
+        setResult(sanitizeResultPayload(selected) || selected);
+      } else {
+        handleLookup(targetWord);
+      }
+    };
     window.addEventListener("ranglish_history_changed", syncVault);
     window.addEventListener(VOCAB_META_EVENT, syncVault);
     window.addEventListener("ranglish_practice_changed", syncVault);
+    window.addEventListener("ranglish_select_vocab", handleSelectVocab);
     return () => {
       window.removeEventListener("ranglish_history_changed", syncVault);
       window.removeEventListener(VOCAB_META_EVENT, syncVault);
       window.removeEventListener("ranglish_practice_changed", syncVault);
+      window.removeEventListener("ranglish_select_vocab", handleSelectVocab);
     };
   }, []);
 
@@ -278,6 +298,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       let resultToSave = result;
       if (result.isSongLyric === true) {
         resultToSave = {
+          ...result,
           isSongLyric: true,
           focusPhrase: result.focusPhrase,
         };
@@ -386,21 +407,36 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
     setIsAudioPlaying(false);
     setPlayingExampleIndex(null);
 
+    const reqId = ++lookupSeqRef.current;
+
+    const safeBuildNullFallback = (term) => ({
+      word: term,
+      teks_asli: term,
+      arti: `Belum ditemukan terjemahan pasti untuk "${term}". Coba cek ejaan atau tanyakan langsung ke Kak Maya.`,
+      cara_baca: generateSentencePhonetics(term),
+      penggunaan: [],
+      catatan: `Pastikan kata "${term}" adalah kata bahasa Inggris/Indonesia yang valid.`,
+      classification: classifyText(term),
+    });
+
     try {
       const cleanTarget = target.trim();
       const raw = await lookupVocabulary(cleanTarget, options);
+      if (reqId !== lookupSeqRef.current) return;
       const unwrap = raw?.data || raw;
       const data = sanitizeResultPayload(unwrap);
 
+      let didSave = false;
       if (data && data.displayContent && data.savedContent) {
         // 🎵 Dual-payload for song lyrics:
         const canonicalSong = String(
           data.savedContent.teks_asli || data.savedContent.word || cleanTarget
         ).trim();
-        saveVocabItem(data.savedContent, canonicalSong);
+        didSave = Boolean(saveVocabItem(data.savedContent, canonicalSong));
         setResult(data.displayContent);
       } else if (!data || !data.arti) {
-        const fallback = sanitizeResultPayload(getInstantAnalysis(cleanTarget, options));
+        const rawFallback = sanitizeResultPayload(getInstantAnalysis(cleanTarget, options));
+        const fallback = rawFallback && rawFallback.arti ? rawFallback : safeBuildNullFallback(cleanTarget);
         const canonicalFallback = String(
           fallback.englishTerm ||
             fallback.correctedWord ||
@@ -409,7 +445,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
             cleanTarget
         ).trim();
         const itemToSave = { ...fallback, teks_asli: canonicalFallback };
-        saveVocabItem(itemToSave, canonicalFallback);
+        didSave = Boolean(saveVocabItem(itemToSave, canonicalFallback));
         setResult(itemToSave);
       } else {
         const canonicalTerm = String(
@@ -421,7 +457,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
             cleanTarget
         ).trim();
         const itemToSave = { ...data, teks_asli: canonicalTerm };
-        saveVocabItem(itemToSave, canonicalTerm);
+        didSave = Boolean(saveVocabItem(itemToSave, canonicalTerm));
         if (data.isNewlyLearned) {
           registerNewLearnedWord(canonicalTerm, itemToSave);
           setJustLearned(true);
@@ -431,16 +467,28 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       }
 
       if (onHistoryUpdated) onHistoryUpdated();
-      setSavedSuccess(true);
+      setSavedSuccess(didSave);
     } catch (err) {
+      if (reqId !== lookupSeqRef.current) return;
       console.error("Lookup error:", err);
       const cleanTarget = target.trim();
-      const fallback = sanitizeResultPayload(getInstantAnalysis(cleanTarget, options));
-      const itemToSave = { ...fallback, teks_asli: fallback.teks_asli || cleanTarget };
-      saveVocabItem(itemToSave, cleanTarget);
+      const rawFallback = sanitizeResultPayload(getInstantAnalysis(cleanTarget, options));
+      const fallback = rawFallback && rawFallback.arti ? rawFallback : safeBuildNullFallback(cleanTarget);
+      const canonicalFallback = String(
+        fallback.englishTerm ||
+          fallback.correctedWord ||
+          fallback.kata_terkoreksi ||
+          fallback.teks_asli ||
+          cleanTarget
+      ).trim();
+      const itemToSave = { ...fallback, teks_asli: canonicalFallback };
+      saveVocabItem(itemToSave, canonicalFallback);
       setResult(itemToSave);
+      if (onHistoryUpdated) onHistoryUpdated();
     } finally {
-      setIsLoading(false);
+      if (reqId === lookupSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -526,7 +574,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
   };
 
   const handleCopy = (text, idx) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch?.(() => {});
     setCopiedIndex(idx);
     setTimeout(() => setCopiedIndex(null), 1500);
   };
@@ -552,7 +600,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
         : ""
     }\n\n*Catatan Nuansa:* ${result.catatan || "-"}\n\n— Dipelajari di Ranglish (Anak Rantau Edition)`;
 
-    navigator.clipboard.writeText(textToCopy);
+    navigator.clipboard?.writeText?.(textToCopy)?.catch?.(() => {});
     setCopiedFullCard(true);
     setTimeout(() => setCopiedFullCard(false), 2000);
   };
@@ -617,9 +665,10 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       if (newEx) {
         setResult((prev) => {
           if (!prev) return prev;
+          const rest = Array.isArray(prev.penggunaan) ? prev.penggunaan.slice(1) : [];
           const updated = {
             ...prev,
-            penggunaan: [newEx],
+            penggunaan: [newEx, ...rest],
           };
           saveVocabItem(updated, activeText);
           return updated;
@@ -674,6 +723,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
           const merged = { ...result, penggunaan: [generated], teks_asli: activeText };
           saveVocabItem(merged, activeText);
           setResult(merged);
+          onHistoryUpdated?.();
         }
       }
     } catch (err) {
@@ -699,12 +749,12 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       }
 
       // Sanitize English sentence to remove any Indonesian code-switching leaks
-      const origTarget = result?.teks_asli || result?.word || word || "";
+      const origTarget = result?.teks_asli || result?.word || result?.focusPhrase || searchedWord || "";
       rawEn = sanitizeEnglishSentence(rawEn, origTarget, rawSituasi, rawId);
 
-      // Ensure id has parentheses
+      // Ensure id has parentheses without double wrapping if already parenthesized
       let id = rawId;
-      if (id && !id.startsWith("(") && !id.endsWith(")")) {
+      if (id && !id.startsWith("(")) {
         id = `(${id})`;
       }
 
@@ -760,7 +810,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
       }
     }
 
-    const origTarget = result?.teks_asli || result?.word || word || "";
+    const origTarget = result?.teks_asli || result?.word || result?.focusPhrase || searchedWord || "";
     en = sanitizeEnglishSentence(en, origTarget, situasi, id);
 
     // Clean wrapping quotes from en
@@ -823,6 +873,11 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                   setShowSuggestions(true);
                 }
               }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setShowSuggestions(false);
+                }
+              }}
               placeholder="Paste kata, frasa, atau lirik yang mau dipelajari..."
               className="flex-1 bg-transparent border-none outline-none theme-text-main text-sm sm:text-base placeholder:theme-text-faint font-semibold py-1.5 min-w-0"
             />
@@ -837,6 +892,7 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
                 }}
                 className="theme-text-faint hover:theme-text-main p-2 rounded-xl transition shrink-0"
                 title="Hapus teks"
+                aria-label="Hapus teks pencarian"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1014,13 +1070,18 @@ export default function VocabLookup({ onHistoryUpdated, onNavigateTab }) {
               setIsReviewOpen(true);
             }}
             onSelectItem={(item) => {
-              const label = item?.teks_asli || item?.word || "";
+              const label = item?.teks_asli || item?.word || item?.focusPhrase || "";
               if (!label) return;
+              stopSpeech();
+              setIsAudioPlaying(false);
+              setPlayingExampleIndex(null);
+              setWordBreakdown([]);
+              setHasGeneratedBreakdown(false);
               setShowVault(false);
               setInputText(label);
               setSearchedWord(label);
               if (item.arti && Array.isArray(item.penggunaan) && item.penggunaan.length > 0) {
-                setResult(sanitizeResultPayload(item));
+                setResult(sanitizeResultPayload(item) || item);
               } else {
                 handleLookup(label);
               }

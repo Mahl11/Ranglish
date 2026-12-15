@@ -19,6 +19,7 @@ import {
   MessageSquare,
   ArrowRight,
   Cloud,
+  X,
 } from "lucide-react";
 import {
   getVocabHistory,
@@ -70,12 +71,29 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
     };
 
     window.addEventListener("ranglish_history_changed", handleUpdate);
-    return () =>
+    return () => {
       window.removeEventListener("ranglish_history_changed", handleUpdate);
+      stopSpeech();
+    };
   }, []);
+
+  const getItemClassification = (item) => {
+    if (item?.sourceType === "song" || item?.isSongLyric) {
+      return {
+        type: "song",
+        label: "LAGU",
+        color: "bg-pink-500/15 text-pink-600 dark:text-pink-300 border-pink-500/30",
+      };
+    }
+    return classifyText(item?.teks_asli || item?.word || item?.focusPhrase || "");
+  };
 
   const handleDelete = (e, id) => {
     e.stopPropagation();
+    if (playingId === id) {
+      stopSpeech();
+      setPlayingId(null);
+    }
     const updated = deleteVocabItem(id);
     setHistory(updated);
     if (onHistoryChanged) onHistoryChanged();
@@ -83,6 +101,8 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
 
   const handleClearAll = () => {
     if (window.confirm("Yakin mau menghapus semua riwayat kosakata?")) {
+      stopSpeech();
+      setPlayingId(null);
       clearVocabHistory();
       setHistory([]);
       if (onHistoryChanged) onHistoryChanged();
@@ -93,14 +113,14 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
     if (history.length === 0) return;
     const formatted = history
       .map((item, idx) => {
-        const cls = classifyText(item.teks_asli);
+        const cls = getItemClassification(item);
         return `${idx + 1}. [${cls.label}] ${item.teks_asli} ${item.cara_baca ? `(${item.cara_baca})` : ""} - ${item.arti}`;
       })
       .join("\n");
 
-    navigator.clipboard.writeText(
+    navigator.clipboard?.writeText?.(
       `📚 RIWAYAT BELAJAR RANGLISH (${history.length} Kosakata):\n\n${formatted}\n\n— Dipelajari via Ranglish (Anak Rantau Edition)`,
-    );
+    )?.catch?.(() => {});
     setCopiedAll(true);
     setTimeout(() => setCopiedAll(false), 2000);
   };
@@ -132,14 +152,14 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
   };
 
   history.forEach((item) => {
-    const cls = classifyText(item.teks_asli);
+    const cls = getItemClassification(item);
     if (categoryCounts[cls.type] !== undefined) {
       categoryCounts[cls.type]++;
     }
   });
 
   const filteredHistory = history.filter((item) => {
-    const cls = classifyText(item.teks_asli);
+    const cls = getItemClassification(item);
     const matchesCategory =
       selectedCategory === "all" || cls.type === selectedCategory;
 
@@ -217,14 +237,24 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
         {/* Search Bar inside History */}
         {history.length > 0 && (
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3.5 top-3 theme-text-faint" />
+            <Search className="w-4 h-4 absolute left-3.5 top-3 theme-text-faint pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Cari dalam riwayat kata..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl theme-bg-input border theme-border theme-text-main text-xs sm:text-[13px] placeholder:theme-text-faint focus:outline-none focus:border-[#5842f5] transition"
+              className="w-full pl-10 pr-9 py-2 rounded-xl theme-bg-input border theme-border theme-text-main text-xs sm:text-[13px] placeholder:theme-text-faint focus:outline-none focus:border-[#5842f5] transition"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                aria-label="Hapus kata kunci pencarian"
+                className="absolute right-2.5 top-2 p-1 rounded-lg theme-text-faint hover:theme-text-main transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         )}
 
@@ -350,25 +380,25 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
       ) : (
         <div className="space-y-3">
           {filteredHistory.map((item, idx) => {
-            const classification = classifyText(item.teks_asli);
+            const classification = getItemClassification(item);
+            const openItemModal = () => {
+              stopSpeech();
+              setPlayingId(null);
+              setSelectedVocab(item);
+            };
 
             return (
               <div
                 key={item.id}
                 style={{ '--stagger': Math.min(idx, 8) }}
-                onClick={() => setSelectedVocab(item)}
-                className="stagger-item card-interactive group w-full overflow-hidden theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 cursor-pointer relative theme-card-shadow active:scale-[0.99]"
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setSelectedVocab(item);
-                  }
-                }}
+                className="stagger-item card-interactive group w-full overflow-hidden theme-bg-card border theme-border hover:border-[#5842f5] hover:shadow-md rounded-[20px] p-5 relative theme-card-shadow"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5 flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={openItemModal}
+                    className="space-y-1.5 flex-1 min-w-0 text-left cursor-pointer focus:outline-none"
+                  >
                     <div className="flex items-center gap-2">
                       <span className={`text-[10.5px] font-extrabold px-2.5 py-1 rounded-full border ${classification.color} flex items-center gap-1.5 shadow-2xs`}>
                         <CategoryIcon type={classification.type} className="w-3 h-3 shrink-0" />
@@ -381,7 +411,7 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                         {item.teks_asli}
                       </h4>
                       {item.cara_baca && (
-                        <span className="text-[11px] font-medium text-[#5842f5] bg-[#5842f5]/10 px-2 py-0.5 rounded-md border border-[#5842f5]/25 flex items-center gap-1">
+                        <span className="text-[11px] font-medium text-[#5842f5] dark:text-[#a5b4fc] bg-[#5842f5]/10 px-2 py-0.5 rounded-md border border-[#5842f5]/25 flex items-center gap-1">
                           <Volume2 className="w-3 h-3 text-[#5842f5] shrink-0" />
                           <span>{item.cara_baca}</span>
                         </span>
@@ -390,12 +420,13 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                     <p className="text-xs sm:text-[13.5px] theme-text-main font-medium">
                       {item.arti}
                     </p>
-                  </div>
+                  </button>
 
                   <div className="flex items-center space-x-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => handleSpeech(e, item)}
+                      aria-label={`Dengarkan ${item.teks_asli}`}
                       className={`min-w-[40px] min-h-[40px] w-10 h-10 rounded-xl border transition shadow-2xs flex items-center justify-center ${
                         playingId === item.id
                           ? 'bg-amber-500 text-white border-amber-500 font-bold'
@@ -412,6 +443,7 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                     <button
                       type="button"
                       onClick={(e) => handleDelete(e, item.id)}
+                      aria-label={`Hapus ${item.teks_asli}`}
                       className="min-w-[40px] min-h-[40px] w-10 h-10 rounded-xl theme-text-faint hover:text-rose-600 hover:bg-rose-500/10 transition flex items-center justify-center"
                       title="Hapus kata ini"
                     >
@@ -421,7 +453,11 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                 </div>
 
                 {/* Timestamp & Catatan snippet */}
-                <div className="mt-3 pt-2.5 border-t theme-border-subtle flex items-center justify-between gap-2 text-[11px] theme-text-faint min-w-0">
+                <button
+                  type="button"
+                  onClick={openItemModal}
+                  className="w-full text-left mt-3 pt-2.5 border-t theme-border-subtle flex items-center justify-between gap-2 text-[11px] theme-text-faint min-w-0 cursor-pointer"
+                >
                   <span className="flex items-center gap-1.5 font-medium shrink-0">
                     <Calendar className="w-3.5 h-3.5 theme-text-faint shrink-0" />
                     <span>
@@ -436,7 +472,7 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                   </span>
                   {item.catatan ? (
                     <span className="truncate min-w-0 max-w-[55%] sm:max-w-[260px] theme-text-muted italic text-right">
-                      "{item.catatan.substring(0, 45)}..."
+                      "{item.catatan.length > 45 ? `${item.catatan.substring(0, 45)}...` : item.catatan}"
                     </span>
                   ) : (
                     <span className="theme-text-faint opacity-80 group-hover:text-[#5842f5] font-semibold transition flex items-center gap-1 shrink-0">
@@ -444,7 +480,7 @@ export default function HistoryList({ onSelectVocab, onHistoryChanged }) {
                       <ArrowRight className="w-3.5 h-3.5 stroke-[2.75] inline-block group-hover:translate-x-0.5 transition-transform" />
                     </span>
                   )}
-                </div>
+                </button>
               </div>
             );
           })}

@@ -44,11 +44,16 @@ export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 })
   ];
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 theme-bg-sidebar border-t theme-border px-2 py-1.5 shadow-lg transition-colors">
+    <div
+      style={{ paddingBottom: 'calc(0.375rem + env(safe-area-inset-bottom, 0px))' }}
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-50 theme-bg-sidebar border-t theme-border px-2 pt-1.5 shadow-lg transition-colors"
+    >
       <nav className="max-w-md mx-auto flex items-center justify-around gap-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
+          const displayBadge =
+            typeof item.badge === 'number' && item.badge > 99 ? '99+' : item.badge;
 
           if (item.isHighlight) {
             return (
@@ -56,6 +61,7 @@ export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 })
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
                 className="relative flex-1 min-w-0 flex flex-col items-center justify-end pb-1 pt-0.5 group"
                 aria-label={item.label}
               >
@@ -73,13 +79,13 @@ export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 })
                 </span>
                 <span
                   className={`text-[10.5px] mt-1 font-sans truncate max-w-full ${
-                    isActive ? 'text-[#5842f5] font-extrabold' : 'theme-text-muted font-bold'
+                    isActive ? 'text-[#5842f5] dark:text-[#a5b4fc] font-extrabold' : 'theme-text-muted font-bold'
                   }`}
                 >
                   {item.label}
                 </span>
                 {isActive && (
-                  <span className="w-5 h-1 bg-[#5842f5] rounded-full mt-0.5 shadow-sm" />
+                  <span className="absolute -bottom-0.5 w-5 h-1 bg-[#5842f5] rounded-full shadow-sm" />
                 )}
               </button>
             );
@@ -89,22 +95,23 @@ export default function BottomNav({ activeTab, setActiveTab, historyCount = 0 })
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => handleSelectTab(item.id)}
+              aria-current={isActive ? 'page' : undefined}
               className={`relative flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-1.5 rounded-2xl transition-all duration-200 active:scale-90 ${
                 isActive
-                  ? 'text-[#5842f5] font-extrabold bg-[#5842f5]/10'
+                  ? 'text-[#5842f5] dark:text-[#a5b4fc] font-extrabold bg-[#5842f5]/10'
                   : 'theme-text-muted hover:theme-text-main font-semibold'
               }`}
             >
               <div className="relative">
                 <Icon
                   className={`w-5 h-5 transition-transform ${
-                    isActive ? 'scale-110 text-[#5842f5]' : ''
+                    isActive ? 'scale-110 text-[#5842f5] dark:text-[#a5b4fc]' : ''
                   }`}
                 />
-                {item.badge && (
+                {displayBadge && (
                   <span className="absolute -top-1.5 -right-3 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500 text-white leading-tight">
-                    {item.badge}
+                    {displayBadge}
                   </span>
                 )}
               </div>

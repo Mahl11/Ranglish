@@ -98,6 +98,7 @@ export const saveSettings = (settings) => {
     
     if (merged.theme) {
       document.documentElement.setAttribute('data-theme', merged.theme);
+      document.documentElement.classList.toggle('dark', merged.theme === 'malam');
       window.dispatchEvent(new CustomEvent('ranglish_theme_changed', { detail: merged.theme }));
     }
     if (merged.pointerEffect) {
@@ -292,14 +293,17 @@ export const getVocabHistory = () => {
         const hasBadTemplate =
           (h?.penggunaan &&
             Array.isArray(h.penggunaan) &&
-            h.penggunaan.some(
-              (ex) =>
-                /Basically,\s+just\s+focus\s+on/i.test(ex) ||
-                /Having a clear grasp of/i.test(ex) ||
-                /He brought up the word/i.test(ex) ||
-                /The conversation shifted when someone mentioned/i.test(ex) ||
-                /A simple reminder that .* really matters in the long run/i.test(ex)
-            )) ||
+            h.penggunaan.some((ex) => {
+              const exStr =
+                typeof ex === 'string' ? ex : `${ex?.en || ''} ${ex?.id || ''} ${ex?.situasi || ''}`;
+              return (
+                /Basically,\s+just\s+focus\s+on/i.test(exStr) ||
+                /Having a clear grasp of/i.test(exStr) ||
+                /He brought up the word/i.test(exStr) ||
+                /The conversation shifted when someone mentioned/i.test(exStr) ||
+                /A simple reminder that .* really matters in the long run/i.test(exStr)
+              );
+            })) ||
           (h.word && artiStr.toLowerCase().trim() === h.word.toLowerCase().trim()) ||
           (h.teks_asli && artiStr.toLowerCase().trim() === h.teks_asli.toLowerCase().trim());
 
@@ -488,10 +492,33 @@ export const deleteVocabItem = (id) => {
     const history = getVocabHistory();
     const deleted = history.find((h) => h.id === id);
     const wordKey = deleted
-      ? String(deleted.teks_asli || deleted.word || '').trim().toLowerCase()
+      ? normalizeVocabKey(deleted.teks_asli || deleted.word || '')
       : null;
     const updated = history.filter((h) => h.id !== id);
     localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+
+    // Also prune orphaned favorite / mastery state if no other history entry uses this key
+    if (wordKey) {
+      const stillExists = updated.some(
+        (h) => normalizeVocabKey(h.teks_asli || h.word || '') === wordKey
+      );
+      if (!stillExists) {
+        try {
+          const favs = getFavoriteWords().filter((w) => normalizeVocabKey(w) !== wordKey);
+          localStorage.setItem(FAVORITES_KEY, JSON.stringify(favs));
+          const rawMastery = localStorage.getItem(MASTERY_KEY);
+          if (rawMastery) {
+            const masteryObj = JSON.parse(rawMastery);
+            if (masteryObj && typeof masteryObj === 'object') {
+              delete masteryObj[wordKey];
+              localStorage.setItem(MASTERY_KEY, JSON.stringify(masteryObj));
+            }
+          }
+          dispatchVocabMetaChanged();
+        } catch {}
+      }
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('ranglish_history_changed', {
@@ -509,6 +536,9 @@ export const deleteVocabItem = (id) => {
 export const clearVocabHistory = () => {
   try {
     localStorage.removeItem(HISTORY_KEY);
+    localStorage.removeItem(FAVORITES_KEY);
+    localStorage.removeItem(MASTERY_KEY);
+    dispatchVocabMetaChanged();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('ranglish_history_changed', {
@@ -524,11 +554,61 @@ export const clearVocabHistory = () => {
 // ==========================================
 // ⭐ FAVORITES & HONEST MASTERY ENGINE
 // ==========================================
-function dispatchVocabMetaChanged() {
+function dispatchVocabMetaChanged(source = 'local') {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent(VOCAB_META_EVENT));
+    window.dispatchEvent(
+      new CustomEvent(VOCAB_META_EVENT, {
+        detail: { source },
+      })
+    );
   }
 }
+
+export const replaceVocabFavorites = (words = [], source = 'cloud_sync') => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const arr = Array.isArray(words) ? words : [];
+    const seen = new Set();
+    const cleaned = [];
+    for (const w of arr) {
+      const k = normalizeVocabKey(w);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        cleaned.push(k);
+      }
+    }
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(cleaned));
+    dispatchVocabMetaChanged(source);
+    return cleaned;
+  } catch (err) {
+    console.error('Error replacing favorite words:', err);
+    return [];
+  }
+};
+
+export const replaceVocabMasteryMap = (masteryMap = {}, source = 'cloud_sync') => {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const src = masteryMap && typeof masteryMap === 'object' ? masteryMap : {};
+    const cleaned = {};
+    for (const [rawKey, entry] of Object.entries(src)) {
+      const k = normalizeVocabKey(rawKey);
+      if (!k || !entry || typeof entry !== 'object') continue;
+      cleaned[k] = {
+        status: entry.status === 'mastered' ? 'mastered' : 'learning',
+        reviewCount: Number.isFinite(entry.reviewCount) ? Math.max(0, entry.reviewCount) : 0,
+        lastReviewedAt: entry.lastReviewedAt || null,
+        nextReviewAt: entry.nextReviewAt || null,
+      };
+    }
+    localStorage.setItem(MASTERY_KEY, JSON.stringify(cleaned));
+    dispatchVocabMetaChanged(source);
+    return cleaned;
+  } catch (err) {
+    console.error('Error replacing vocab mastery:', err);
+    return {};
+  }
+};
 
 export const getFavoriteWords = () => {
   if (typeof localStorage === 'undefined') {

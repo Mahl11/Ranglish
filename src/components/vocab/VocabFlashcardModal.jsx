@@ -31,7 +31,11 @@ function extractReviewExample(penggunaan) {
       id: String(first.id || first.arti || '').trim(),
     };
   }
-  const str = String(first).trim();
+  let str = String(first).trim();
+  const sitMatch = str.match(/^(?:Situasi|Saat|Konteks)[^:]*:\s*(.*)$/is);
+  if (sitMatch && sitMatch[1]) {
+    str = sitMatch[1].trim();
+  }
   const paren = str.match(/^(.*?)\(([^)]+)\)\s*$/);
   if (paren) {
     return { en: paren[1].replace(/^["']+|["']+$/g, '').trim(), id: paren[2].trim() };
@@ -58,11 +62,13 @@ export default function VocabFlashcardModal({
   const [rememberedCount, setRememberedCount] = useState(0);
   const [finished, setFinished] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const gradingRef = React.useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
       stopSpeech();
       setIsSpeaking(false);
+      gradingRef.current = false;
       return undefined;
     }
 
@@ -72,6 +78,10 @@ export default function VocabFlashcardModal({
     setRevealed(false);
     setRememberedCount(0);
     setFinished(sessionItems.length === 0);
+    gradingRef.current = false;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -81,10 +91,11 @@ export default function VocabFlashcardModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      document.body.style.overflow = prevOverflow;
       stopSpeech();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -111,7 +122,8 @@ export default function VocabFlashcardModal({
   };
 
   const handleGrade = (remembered) => {
-    if (!wordLabel) return;
+    if (!wordLabel || gradingRef.current) return;
+    gradingRef.current = true;
     stopSpeech();
     setIsSpeaking(false);
     recordVocabReviewResult(wordLabel, remembered);
@@ -134,6 +146,9 @@ export default function VocabFlashcardModal({
       setIndex((i) => i + 1);
       setRevealed(false);
     }
+    setTimeout(() => {
+      gradingRef.current = false;
+    }, 180);
   };
 
   const updatedStats = finished ? getVocabProgressStats() : null;

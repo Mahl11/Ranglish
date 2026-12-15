@@ -159,7 +159,7 @@ export default function WordBreakdownDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-xl text-theme-muted hover:theme-text-main hover:bg-[#5842f5]/10 transition cursor-pointer"
+                className="p-2 rounded-xl theme-text-muted hover:theme-text-main hover:bg-[#5842f5]/10 transition cursor-pointer"
                 aria-label="Tutup panel bedah kata"
               >
                 <X className="w-5 h-5" />
@@ -245,7 +245,8 @@ export default function WordBreakdownDrawer({
                               <button
                                 type="button"
                                 onClick={(e) => handleSpeak(e, item.phrase, idx)}
-                                className="p-1 rounded-lg hover:bg-[#5842f5]/15 text-theme-muted hover:text-[#5842f5] transition"
+                                className="p-1 rounded-lg hover:bg-[#5842f5]/15 theme-text-muted hover:text-[#5842f5] transition"
+                                aria-label={`Dengarkan pelafalan ${item.phrase}`}
                                 title="Dengarkan pelafalan unit kata ini"
                               >
                                 {isSpeaking ? (
@@ -307,7 +308,7 @@ export default function WordBreakdownDrawer({
           </div>
 
           {/* Footer */}
-          <div className="p-3.5 sm:p-4 border-t theme-border-subtle bg-theme-subtle flex items-center justify-between">
+          <div className="p-3.5 sm:p-4 border-t theme-border-subtle theme-bg-subtle flex items-center justify-between">
             <span className="text-[11px] theme-text-muted">
               {breakdown.length > 0
                 ? `Total ${breakdown.length} unit makna terbedah.`

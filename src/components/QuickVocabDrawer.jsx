@@ -25,11 +25,8 @@ import {
 } from "../services/instantEngine";
 import { speakText, stopSpeech } from "../services/speech";
 import { saveVocabItem, getVocabHistory } from "../services/storage";
-import {
-  sanitizeResultPayload,
-  detectInvalidInputType,
-} from "../utils/textClassifier";
 import { generateSentencePhonetics } from "../utils/sentenceTranslator";
+import { classifyText, sanitizeResultPayload, detectInvalidInputType } from "../utils/textClassifier";
 import FormattedText from "./FormattedText";
 import MayaCompanionDrawer from "./MayaCompanionDrawer";
 import MayaMascotAvatar from "./MayaMascotAvatar";
@@ -218,17 +215,19 @@ export default function QuickVocabDrawer({
     width: 340,
     height: 420,
   });
-  const suppressClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const handleLookupRef = useRef(null);
+  const quickLookupSeqRef = useRef(0);
+  const searchAreaRef = useRef(null);
 
-  // Re-clamp floating button & window positions on viewport resize
+  // Re-clamp floating dock & window positions on viewport resize OR when tab changes (1 vs 2 buttons width!)
   useEffect(() => {
-    if (!fabPos && !winPos) return undefined;
-    const handleResize = () => {
-      if (fabPos) {
-        const w = fabRef.current?.offsetWidth || 136;
-        const h = fabRef.current?.offsetHeight || 48;
-        setFabPos((prev) => (prev ? clampFabPos(prev.x, prev.y, w, h) : null));
+    const syncBounds = () => {
+      if (fabPos && fabRef.current) {
+        const rect = fabRef.current.getBoundingClientRect();
+        setFabPos((prev) =>
+          prev ? clampFabPos(prev.x, prev.y, rect.width || 236, rect.height || 48) : null
+        );
       }
       if (winPos) {
         const ww = winRef.current?.offsetWidth || 340;
@@ -236,9 +235,26 @@ export default function QuickVocabDrawer({
         setWinPos((prev) => (prev ? clampWindowPos(prev.x, prev.y, ww, wh) : null));
       }
     };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [Boolean(fabPos), Boolean(winPos)]);
+
+    const rafId = requestAnimationFrame(syncBounds);
+    window.addEventListener("resize", syncBounds);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [activeTab, Boolean(fabPos), Boolean(winPos)]);
+
+  // Dismiss autocomplete suggestions on click outside
+  useEffect(() => {
+    if (!showSuggestions) return undefined;
+    const handleOutside = (e) => {
+      if (searchAreaRef.current && !searchAreaRef.current.contains(e.target)) {
+        setShowSuggestions(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [showSuggestions]);
 
   const closeDrawer = () => {
     stopSpeech();
@@ -255,11 +271,11 @@ export default function QuickVocabDrawer({
     }
   }, [activeTab]);
 
-  // Global keyboard shortcuts: Ctrl/Cmd+K & Escape
+  // Global keyboard shortcuts: Ctrl/Cmd+K (only on tabs where Cari Vocab dock is available) & Escape
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        if (!isShortcutTab) return;
+        if (!showCariVocabFab) return;
         e.preventDefault();
         setIsOpen((prev) => {
           if (prev) {
@@ -279,7 +295,7 @@ export default function QuickVocabDrawer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isShortcutTab, isOpen]);
+  }, [showCariVocabFab, isOpen]);
 
   // Refresh recent history and auto-focus search input when opening
   useEffect(() => {
@@ -316,6 +332,7 @@ export default function QuickVocabDrawer({
       for (const [k, entry] of Object.entries(DICTIONARY)) {
         const lower = k.toLowerCase();
         const artiLower = String(entry?.arti || "").toLowerCase();
+        if (!entry || !entry.arti || entry.arti.startsWith("Makna &")) continue;
         if (lower.startsWith(clean)) {
           startsWith.push({
             word: k,
@@ -367,8 +384,21 @@ export default function QuickVocabDrawer({
     setIsAudioPlaying(false);
     setPlayingExIdx(null);
 
+    const reqId = ++quickLookupSeqRef.current;
+
+    const safeNullFallback = (term) => ({
+      word: term,
+      teks_asli: term,
+      arti: `Belum ditemukan terjemahan pasti untuk "${term}". Coba cek ejaan atau tanyakan Kak Maya.`,
+      cara_baca: generateSentencePhonetics(term),
+      penggunaan: [],
+      catatan: `Pastikan "${term}" adalah kata bahasa Inggris atau Indonesia yang valid.`,
+      classification: classifyText(term),
+    });
+
     try {
       const raw = await lookupVocabulary(clean);
+      if (reqId !== quickLookupSeqRef.current) return;
       const unwrap = raw?.data || raw;
       const data = sanitizeResultPayload(unwrap);
 
@@ -379,7 +409,8 @@ export default function QuickVocabDrawer({
         saveVocabItem(data.savedContent, canonicalSong);
         setResult(data.displayContent);
       } else if (!data || !data.arti) {
-        const fallback = sanitizeResultPayload(getInstantAnalysis(clean));
+        const rawFallback = sanitizeResultPayload(getInstantAnalysis(clean));
+        const fallback = rawFallback && rawFallback.arti ? rawFallback : safeNullFallback(clean);
         const canonicalFallback = String(
           fallback.englishTerm ||
             fallback.correctedWord ||
@@ -417,17 +448,31 @@ export default function QuickVocabDrawer({
         // ignore storage refresh error
       }
     } catch (err) {
+      if (reqId !== quickLookupSeqRef.current) return;
       console.error("QuickVocab lookup error:", err);
-      const fallback = sanitizeResultPayload(getInstantAnalysis(clean));
+      const rawFallback = sanitizeResultPayload(getInstantAnalysis(clean));
+      const fallback = rawFallback && rawFallback.arti ? rawFallback : safeNullFallback(clean);
+      const canonicalFallback = String(
+        fallback.englishTerm ||
+          fallback.correctedWord ||
+          fallback.kata_terkoreksi ||
+          fallback.teks_asli ||
+          clean
+      ).trim();
       const itemToSave = {
         ...fallback,
-        teks_asli: fallback.teks_asli || clean,
+        teks_asli: canonicalFallback,
       };
-      saveVocabItem(itemToSave, clean);
+      saveVocabItem(itemToSave, canonicalFallback);
       setResult(itemToSave);
       onHistoryUpdated?.();
+      try {
+        setRecentItems(getVocabHistory().slice(0, 6));
+      } catch {}
     } finally {
-      setIsLoading(false);
+      if (reqId === quickLookupSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -520,7 +565,7 @@ export default function QuickVocabDrawer({
 
   const handleCopyWord = () => {
     if (!activeWordText) return;
-    navigator.clipboard.writeText(activeWordText);
+    navigator.clipboard?.writeText?.(activeWordText)?.catch?.(() => {});
     setCopiedWord(true);
     setTimeout(() => setCopiedWord(false), 1800);
   };
@@ -581,7 +626,7 @@ export default function QuickVocabDrawer({
       // ignore pointer release fallback
     }
     if (dragRef.current.moved) {
-      suppressClickRef.current = true;
+      suppressClickUntilRef.current = Date.now() + 260;
       const dx = e.clientX - dragRef.current.startX;
       const dy = e.clientY - dragRef.current.startY;
       const finalPos = clampFabPos(
@@ -632,8 +677,8 @@ export default function QuickVocabDrawer({
   };
 
   const handleFabClick = (onSelectAction) => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+    if (Date.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0;
       return;
     }
     onSelectAction?.();
@@ -759,7 +804,10 @@ export default function QuickVocabDrawer({
             </div>
 
             {/* Compact Search Form */}
-            <div className="p-3 border-b theme-border-subtle theme-bg-card relative z-20 shrink-0">
+            <div
+              ref={searchAreaRef}
+              className="p-3 border-b theme-border-subtle theme-bg-card relative z-20 shrink-0"
+            >
               <form onSubmit={handleFormSubmit} className="relative flex items-center gap-1.5">
                 <div className="relative flex-1 min-w-0">
                   <Search className="w-3.5 h-3.5 theme-text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1071,15 +1119,20 @@ export default function QuickVocabDrawer({
                       <span>Tanya Kak Maya cara pakai & ngomong</span>
                     </button>
 
-                    {onOpenFullVocab && (
+                    {onOpenFullVocab && activeTab !== "vocab" && (
                       <button
                         type="button"
                         onClick={() => {
-                          const selected = result;
+                          const selected = result
+                            ? {
+                                ...result,
+                                teks_asli: result.teks_asli || activeWordText,
+                              }
+                            : null;
                           closeDrawer();
-                          onOpenFullVocab(selected);
+                          if (selected) onOpenFullVocab(selected);
                         }}
-                        className="w-full py-2 px-3 rounded-xl theme-bg-subtle hover:bg-[#5842f5]/10 border theme-border hover:border-[#5842f5]/40 text-[11.5px] font-extrabold text-[#5842f5] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        className="w-full py-2 px-3 rounded-xl theme-bg-subtle hover:bg-[#5842f5]/10 border theme-border hover:border-[#5842f5]/40 text-[11.5px] font-extrabold text-[#5842f5] dark:text-[#a5b4fc] flex items-center justify-center gap-1.5 transition cursor-pointer"
                       >
                         <span>Buka lengkap di tab Vocab</span>
                         <ExternalLink className="w-3 h-3" />
@@ -1161,12 +1214,12 @@ export default function QuickVocabDrawer({
               ? { left: `${fabPos.x}px`, top: `${fabPos.y}px` }
               : undefined
           }
-          className={`${fabPos ? "fixed z-40" : fabPositionClass} flex items-center gap-1.5 p-1 rounded-full bg-slate-950/15 dark:bg-slate-900/60 backdrop-blur-md border border-white/20 shadow-xl touch-none select-none cursor-grab active:cursor-grabbing ${
+          className={`${fabPos ? "fixed z-40" : fabPositionClass} flex items-center gap-1.5 p-1 rounded-full theme-bg-card border theme-border shadow-xl touch-none select-none cursor-grab active:cursor-grabbing ${
             isDragging ? "scale-105 ring-4 ring-[#5842f5]/30" : ""
           }`}
         >
           <GripVertical
-            className="w-3.5 h-3.5 text-white/80 dark:text-slate-300 shrink-0 ml-1 pointer-events-none"
+            className="w-3.5 h-3.5 theme-text-muted shrink-0 ml-1 pointer-events-none"
             aria-hidden="true"
           />
 

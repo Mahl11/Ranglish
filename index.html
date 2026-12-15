@@ -13,8 +13,10 @@
           var settings = JSON.parse(localStorage.getItem('ranglish_settings') || '{}');
           var theme = settings.theme || 'standar';
           document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.classList.toggle('dark', theme === 'malam');
         } catch (e) {
           document.documentElement.setAttribute('data-theme', 'standar');
+          document.documentElement.classList.remove('dark');
         }
       })();
     </script>

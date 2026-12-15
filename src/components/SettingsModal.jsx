@@ -158,6 +158,8 @@ function PointerPreviewSandbox({ pointerSettings, reducedMotion }) {
   });
 
   const isEnabled = !reducedMotion && pointerSettings.enabled;
+  const pointerSettingsRef = useRef(pointerSettings);
+  pointerSettingsRef.current = pointerSettings;
 
   const ensureLoop = () => {
     const st = stateRef.current;
@@ -239,7 +241,7 @@ function PointerPreviewSandbox({ pointerSettings, reducedMotion }) {
       keepGoing = true;
     }
 
-    if (pointerSettings.contextualRing && st.ring.active) {
+    if (pointerSettingsRef.current.contextualRing && st.ring.active) {
       st.ring.x += (st.ring.tx - st.ring.x) * 0.18;
       st.ring.y += (st.ring.ty - st.ring.y) * 0.18;
       ctx.save();
@@ -277,7 +279,13 @@ function PointerPreviewSandbox({ pointerSettings, reducedMotion }) {
       ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     syncSize();
+    if (!isEnabled) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener('resize', syncSize);
     return () => {
+      window.removeEventListener('resize', syncSize);
       if (stateRef.current.rafId !== null) {
         window.cancelAnimationFrame(stateRef.current.rafId);
         stateRef.current.rafId = null;
@@ -452,6 +460,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
   const [pointerSettings, setPointerSettings] = useState(DEFAULT_POINTER_EFFECTS);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [audioState, setAudioState] = useState(() => getAudioRuntimeState());
+  const saveTimerRef = useRef(null);
 
   useEffect(() => {
     setPointerSettings(getPointerEffectsSettings());
@@ -516,13 +525,23 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     setReducedMotion(getPrefersReducedMotion());
     setAudioState(getAudioRuntimeState());
 
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         onClose?.();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -549,6 +568,7 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
 
   const handleSave = (e) => {
     e.preventDefault();
+    if (savedSuccess) return;
     const finalModel = isCustom ? customModel.trim() : selectedModel;
     saveSettings({
       model: finalModel || DEFAULT_MODELS[0].id,
@@ -556,7 +576,8 @@ export default function SettingsModal({ isOpen, onClose, onSaveSuccess }) {
     });
 
     setSavedSuccess(true);
-    setTimeout(() => {
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
       setSavedSuccess(false);
       if (onSaveSuccess) onSaveSuccess();
       onClose?.();

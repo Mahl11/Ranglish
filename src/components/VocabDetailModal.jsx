@@ -15,6 +15,7 @@ import {
 import { speakText, stopSpeech } from "../services/speech";
 import { classifyText, sanitizeEnglishSentence } from "../utils/textClassifier";
 import CategoryIcon from "./CategoryIcon";
+import FormattedText from "./FormattedText";
 
 export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab }) {
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
@@ -23,20 +24,27 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
   const [copiedFull, setCopiedFull] = useState(false);
 
   useEffect(() => {
+    setIsAudioPlaying(false);
+    setPlayingExampleIndex(null);
+    stopSpeech();
+  }, [vocab?.teks_asli, vocab?.word]);
+
+  useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
         handleClose();
       }
     };
+    const prevOverflow = document.body.style.overflow;
     if (isOpen) {
       document.body.style.overflow = "hidden";
       window.addEventListener("keydown", handleKeyDown);
     }
     return () => {
-      document.body.style.overflow = "";
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   const handleClose = () => {
     stopSpeech();
@@ -81,7 +89,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
   };
 
   const handleCopy = (text, idx) => {
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch?.(() => {});
     setCopiedIndex(idx);
     setTimeout(() => setCopiedIndex(null), 1500);
   };
@@ -101,7 +109,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
     }
 
     const textToCopy = `📖 *${vocab.teks_asli}* ${vocab.cara_baca ? `(${vocab.cara_baca})` : ""}\n\n*Arti:* ${vocab.arti}${contohText}\n\n*Catatan:* ${vocab.catatan || "-"}\n\n— Dipelajari di Ranglish`;
-    navigator.clipboard.writeText(textToCopy);
+    navigator.clipboard?.writeText?.(textToCopy)?.catch?.(() => {});
     setCopiedFull(true);
     setTimeout(() => setCopiedFull(false), 2000);
   };
@@ -194,7 +202,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
 
   const modalNode = (
     <div
-      className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in"
+      className="fixed inset-0 z-[9998] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in"
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
@@ -361,7 +369,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
             <span>ARTI BAHASA INDONESIA</span>
           </div>
           <p className="text-sm sm:text-base leading-[1.7] theme-text-main font-medium">
-            {vocab.arti}
+            <FormattedText text={vocab.arti} />
           </p>
         </div>
 
@@ -400,11 +408,11 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                       )}
 
                       <div className="theme-text-main font-bold">
-                        {`"${enClean}"`}
+                        <FormattedText text={`"${enClean}"`} />
                       </div>
                       {parsed.id && (
                         <div className="theme-text-muted text-xs sm:text-[13px] mt-0.5 font-normal">
-                          {parsed.id.startsWith("(") ? parsed.id : `(${parsed.id})`}
+                          <FormattedText text={parsed.id.startsWith("(") ? parsed.id : `(${parsed.id})`} />
                         </div>
                       )}
                     </div>
@@ -413,6 +421,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                       <button
                         type="button"
                         onClick={() => handleSpeakExample(enClean, i)}
+                        aria-label={`Dengarkan contoh ${i + 1}`}
                         className={`w-9 h-9 rounded-xl border transition flex items-center justify-center shadow-2xs ${
                           isSpeakingThis
                             ? "bg-amber-500 text-white border-amber-500 font-bold shadow-md"
@@ -430,6 +439,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
                       <button
                         type="button"
                         onClick={() => handleCopy(enClean, i)}
+                        aria-label={`Salin contoh ${i + 1}`}
                         className="w-9 h-9 rounded-xl border theme-border theme-bg-card theme-text-muted hover:theme-text-main hover:border-[#5842f5] flex items-center justify-center transition shadow-2xs"
                         title="Salin kalimat bahasa Inggris"
                       >
@@ -455,7 +465,7 @@ export default function VocabDetailModal({ isOpen, vocab, onClose, onOpenInVocab
               <span>Catatan Anak Rantau</span>
             </div>
             <p className="text-xs sm:text-[13px] leading-[1.65] font-normal">
-              {vocab.catatan}
+              <FormattedText text={vocab.catatan} />
             </p>
           </div>
         )}

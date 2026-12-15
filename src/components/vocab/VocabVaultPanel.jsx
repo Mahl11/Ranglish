@@ -22,6 +22,7 @@ const CATEGORY_FILTERS = [
   { id: 'phrase', label: 'Frasa / Idiom' },
   { id: 'sentence', label: 'Kalimat' },
   { id: 'song', label: 'Lagu' },
+  { id: 'movie', label: 'Film' },
 ];
 
 function formatReadablePhonetic(word, rawCaraBaca) {
@@ -61,7 +62,7 @@ export default function VocabVaultPanel({
 
       const cls =
         item.sourceType === 'song'
-          ? { type: 'song', label: 'LAGU', badgeClass: 'bg-pink-500/12 text-pink-600 dark:text-pink-300 border-pink-500/25' }
+          ? { type: 'song', label: 'LAGU', color: 'bg-pink-500/15 text-pink-600 dark:text-pink-300 border-pink-500/30' }
           : classifyText(label);
 
       list.push({
@@ -150,7 +151,11 @@ export default function VocabVaultPanel({
           {onClose && (
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                stopSpeech();
+                setPlayingWordKey(null);
+                onClose();
+              }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold theme-bg-subtle border theme-border theme-text-muted hover:theme-text-main transition cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
