@@ -10,18 +10,23 @@ import {
   Copy,
   Check,
   CheckCheck,
-  MessageSquare,
   Flame,
   ArrowRight,
-  ExternalLink,
   BookOpen,
   Coffee,
   HelpCircle,
   GraduationCap,
   Compass,
-  ArrowDown,
+  RefreshCw,
+  Lightbulb,
 } from "lucide-react";
-import { sendChatMessage } from "../services/chatService";
+import {
+  sendChatMessage,
+  CHAT_CHANGED_EVENT,
+  MAYA_VOCAB_CHAT_KEY,
+  getAllMayaDrawerChats,
+  saveMayaDrawerChatSession,
+} from "../services/chatService";
 import { speakText, stopSpeech } from "../services/speech";
 import {
   sanitizeTextForSpeech as sanitizeSpeechText,
@@ -31,13 +36,27 @@ import {
 import ChatMessageContent from "./ChatMessageContent";
 import MayaMascotAvatar from "./MayaMascotAvatar";
 
-const MAYA_VOCAB_CHAT_KEY = "ranglish_maya_vocab_chat_sessions";
 const SOUND_KEY = "ranglish_maya_sound_enabled";
 
 // Format timestamp
 function formatTime(dateObj = new Date()) {
   const d = typeof dateObj === "string" ? new Date(dateObj) : dateObj;
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatPenggunaanContext(penggunaan) {
+  if (!penggunaan) return "-";
+  if (typeof penggunaan === "string") return penggunaan.trim() || "-";
+  if (!Array.isArray(penggunaan) || penggunaan.length === 0) return "-";
+  const first = penggunaan[0];
+  if (typeof first === "string") return first.trim() || "-";
+  if (first && typeof first === "object") {
+    const en = String(first.en || first.sentence || first.text || "").trim();
+    const id = String(first.id || first.arti || first.translation || "").trim();
+    if (en && id) return `${en} (${id})`;
+    return en || id || "-";
+  }
+  return "-";
 }
 
 export default function MayaCompanionDrawer({
@@ -65,11 +84,15 @@ export default function MayaCompanionDrawer({
   const inputRef = useRef(null);
   const chatContainerRef = useRef(null);
   const lastInitialPromptRef = useRef("");
+  const sessionEpochRef = useRef(0);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   const wordKey = (
     vocabItem?.kata_asli ||
     vocabItem?.word ||
     vocabItem?.teks_asli ||
+    vocabItem?.focusPhrase ||
     vocabItem?.kata ||
     ""
   ).trim();
@@ -81,7 +104,9 @@ export default function MayaCompanionDrawer({
     if (!isOpen) {
       stopSpeech();
       setActiveSpeechId(null);
+      setIsTyping(false);
       lastInitialPromptRef.current = "";
+      sessionEpochRef.current += 1;
       return;
     }
 
@@ -102,46 +127,66 @@ export default function MayaCompanionDrawer({
     };
   }, [isOpen, onClose]);
 
-  // Load chat session for current word key (or __general__ when no focus word)
+  // Build initial greeting message consistently
+  const buildDefaultGreeting = () => {
+    const artiSnippet = vocabItem?.arti ? ` yang artinya "${vocabItem.arti}"` : "";
+    const greetingText = hasFocusWord
+      ? `Halo! Kak Maya di sini 🎓. Mau bedah lebih dalam kata "${wordKey}"${artiSnippet}? Mau tahu contoh pemakaiannya di kampus atau obrolan sehari-hari, bedanya sama kata serupa, atau mau tes bikin kalimat bareng? Cus pilih topik cepat di bawah atau langsung ketik pertanyaanmu ya!`
+      : `Halo! Kak Maya di sini 🎓. Bingung cara pakai suatu kata, kapan pas diucapin, atau cara ngomongnya biar kedengeran natural? Tanya aja langsung di bawah atau pilih topik cepat ya!`;
+    return {
+      id: `greet_${Date.now()}`,
+      sender: "maya",
+      text: greetingText,
+      timestamp: new Date().toISOString(),
+      status: "read",
+    };
+  };
+
+  // Load chat session + optional initialPrompt atomically (avoids stale messages race)
   useEffect(() => {
     if (!isOpen) return;
 
-    try {
-      const rawSessions = localStorage.getItem(MAYA_VOCAB_CHAT_KEY);
-      const allSessions = rawSessions ? JSON.parse(rawSessions) : {};
-      const savedList = allSessions[sessionKey];
-
-      if (Array.isArray(savedList) && savedList.length > 0) {
-        setMessages(savedList);
-      } else {
-        const artiSnippet = vocabItem?.arti ? ` yang artinya "${vocabItem.arti}"` : "";
-        const greetingText = hasFocusWord
-          ? `Halo! Kak Maya di sini 🎓. Mau bedah lebih dalam kata "${wordKey}"${artiSnippet}? Mau tahu contoh pemakaiannya di kampus atau obrolan sehari-hari, bedanya sama kata serupa, atau mau tes bikin kalimat bareng? Cus pilih topik cepat di bawah atau langsung ketik pertanyaanmu ya!`
-          : `Halo! Kak Maya di sini 🎓. Bingung cara pakai suatu kata, kapan pas diucapin, atau cara ngomongnya biar kedengeran natural? Tanya aja langsung di bawah atau pilih topik cepat ya!`;
-        const defaultGreeting = {
-          id: `greet_${Date.now()}`,
-          sender: "maya",
-          text: greetingText,
-          timestamp: new Date().toISOString(),
-          status: "read",
-        };
-        setMessages([defaultGreeting]);
+    const loadDrawerMessages = () => {
+      let list = [];
+      try {
+        const allSessions = getAllMayaDrawerChats();
+        const savedList = allSessions[sessionKey];
+        list =
+          Array.isArray(savedList) && savedList.length > 0
+            ? savedList.filter((m) => !m?.isFallbackError)
+            : [buildDefaultGreeting()];
+      } catch (e) {
+        console.warn("Error loading Maya vocab chat session:", e);
+        list = [buildDefaultGreeting()];
       }
-    } catch (e) {
-      console.warn("Error loading Maya vocab chat session:", e);
-    }
-  }, [isOpen, sessionKey]);
+      if (list.length === 0) {
+        list = [buildDefaultGreeting()];
+      }
+      messagesRef.current = list;
+      setMessages(list);
+      return list;
+    };
 
-  // Save session when messages change
-  const saveCurrentSession = (updated) => {
-    try {
-      const rawSessions = localStorage.getItem(MAYA_VOCAB_CHAT_KEY);
-      const allSessions = rawSessions ? JSON.parse(rawSessions) : {};
-      allSessions[sessionKey] = updated;
-      localStorage.setItem(MAYA_VOCAB_CHAT_KEY, JSON.stringify(allSessions));
-    } catch (e) {
-      console.warn("Error saving Maya vocab chat session:", e);
+    const initialList = loadDrawerMessages();
+
+    const cleanPrompt = String(initialPrompt || "").trim();
+    if (cleanPrompt && lastInitialPromptRef.current !== cleanPrompt) {
+      lastInitialPromptRef.current = cleanPrompt;
+      handleSendMessage(cleanPrompt, { baseOverride: initialList });
     }
+
+    const handleCloudDrawerSync = (e) => {
+      if (e.detail?.source === "cloud_sync" && e.detail?.drawer) {
+        loadDrawerMessages();
+      }
+    };
+    window.addEventListener(CHAT_CHANGED_EVENT, handleCloudDrawerSync);
+    return () => window.removeEventListener(CHAT_CHANGED_EVENT, handleCloudDrawerSync);
+  }, [isOpen, sessionKey, initialPrompt]);
+
+  // Save clean session when messages change
+  const saveCurrentSession = (updated) => {
+    saveMayaDrawerChatSession(sessionKey, updated, "local");
   };
 
   // Scroll to bottom smoothly when new messages arrive or typing starts
@@ -159,15 +204,6 @@ export default function MayaCompanionDrawer({
     });
     return () => cancelAnimationFrame(rafId);
   }, [messages, isTyping, isOpen]);
-
-  // Handle external initial prompt if provided when drawer opens
-  useEffect(() => {
-    const cleanPrompt = String(initialPrompt || "").trim();
-    if (isOpen && cleanPrompt && lastInitialPromptRef.current !== cleanPrompt) {
-      lastInitialPromptRef.current = cleanPrompt;
-      handleSendMessage(cleanPrompt);
-    }
-  }, [isOpen, initialPrompt]);
 
   // Auto focus input when opened
   useEffect(() => {
@@ -190,6 +226,8 @@ export default function MayaCompanionDrawer({
   };
 
   const handleClearHistory = () => {
+    sessionEpochRef.current += 1;
+    setIsTyping(false);
     stopSpeech();
     setActiveSpeechId(null);
     const resetText = hasFocusWord
@@ -203,6 +241,7 @@ export default function MayaCompanionDrawer({
       status: "read",
     };
     const resetList = [resetGreeting];
+    messagesRef.current = resetList;
     setMessages(resetList);
     saveCurrentSession(resetList);
   };
@@ -227,17 +266,26 @@ export default function MayaCompanionDrawer({
 
   const handleCopyMessage = (msgId, text) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText?.(text)?.catch?.(() => {});
     setCopiedId(msgId);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
   // Send message to Maya via chat service
-  const handleSendMessage = async (textToSend) => {
+  const handleSendMessage = async (textToSend, options = {}) => {
+    const { baseOverride = null, replaceErrorId = null, skipAddUserMsg = false } = options;
     const cleanText = (textToSend || inputText).trim();
     if (!cleanText || isTyping) return;
 
-    setInputText("");
+    const currentEpoch = sessionEpochRef.current;
+    if (!skipAddUserMsg) {
+      setInputText("");
+    }
+
+    const activeBase = Array.isArray(baseOverride) ? baseOverride : messagesRef.current;
+    const cleanBase = replaceErrorId
+      ? activeBase.filter((m) => m.id !== replaceErrorId)
+      : activeBase.filter((m) => !m.isFallbackError);
 
     const userMsg = {
       id: `user_${Date.now()}`,
@@ -247,87 +295,106 @@ export default function MayaCompanionDrawer({
       status: "sent",
     };
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
-    playSound("send", soundEnabled);
+    const nextMessages = skipAddUserMsg ? cleanBase : [...cleanBase, userMsg];
+    messagesRef.current = nextMessages;
+    setMessages(skipAddUserMsg && replaceErrorId ? activeBase : nextMessages);
+    if (!skipAddUserMsg) {
+      playSound("send", soundEnabled);
+    }
     setIsTyping(true);
 
-    // Prepare context instruction for Maya so she knows the current vocab item (or general usage consultation mode)
+    // Prepare context instruction for Maya cleanly without [object Object]
+    const formattedContoh = formatPenggunaanContext(vocabItem?.penggunaan);
     const vocabContextInfo = hasFocusWord
-      ? `[Konteks Kata: "${wordKey}", Arti: "${vocabItem?.arti || '-'}", Contoh: "${vocabItem?.penggunaan || '-'}"]\n${cleanText}`
+      ? `[Konteks Kata: "${wordKey}", Arti: "${vocabItem?.arti || '-'}", Contoh: "${formattedContoh}"]\n${cleanText}`
       : `[Mode Konsultasi Cepat: User bertanya soal tata cara penggunaan kata/frasa dan pelafalan biar natural]\n${cleanText}`;
 
     try {
-      // Use previous messages for conversation history
-      const historyContext = messages.map((m) => ({
+      const historyContext = cleanBase.map((m) => ({
         sender: m.sender === "user" ? "user" : "assistant",
         text: m.text,
       }));
 
       const response = await sendChatMessage("maya", vocabContextInfo, historyContext);
+      if (currentEpoch !== sessionEpochRef.current) return;
 
       const replyText =
         response?.reply ||
         response?.text ||
         "Maaf ya, sinyal Kak Maya di Oxford lagi agak buffering nih. Coba kirim ulang pertanyaannya ya!";
+      const isError = Boolean(response?.isFallbackError);
 
       const mayaMsg = {
         id: `maya_${Date.now()}`,
         sender: "maya",
         text: replyText,
+        correction: response?.correction || null,
+        replyHints: Array.isArray(response?.reply_hints) ? response.reply_hints : [],
+        isFallbackError: isError,
+        failedUserText: isError ? cleanText : null,
         timestamp: new Date().toISOString(),
         status: "read",
       };
 
-      const finalMessages = [...nextMessages, mayaMsg];
+      const readBase = nextMessages.map((m) =>
+        m.sender === "user" ? { ...m, status: "read" } : m
+      );
+      const finalMessages = [...readBase, mayaMsg];
+      messagesRef.current = finalMessages;
       setMessages(finalMessages);
-      saveCurrentSession(finalMessages);
+      if (!isError) {
+        saveCurrentSession(finalMessages);
+      }
       playSound("receive", soundEnabled);
     } catch (err) {
+      if (currentEpoch !== sessionEpochRef.current) return;
       console.error("Error sending message to Maya:", err);
       const fallbackMsg = {
         id: `maya_err_${Date.now()}`,
         sender: "maya",
         text: hasFocusWord
-          ? `Duh, server lagi padat nih. Tapi inti kata "${wordKey}" ini asik banget kok. Coba tanyakan lagi ya!`
-          : `Duh, server lagi padat nih. Coba kirim ulang pertanyaanmu sebentar lagi ya!`,
+          ? `Duh, server lagi padat nih. Tapi inti kata "${wordKey}" ini asik banget kok. Klik Coba Lagi ya!`
+          : `Duh, server lagi padat nih. Klik Coba Lagi sebentar lagi ya!`,
+        isFallbackError: true,
+        failedUserText: cleanText,
         timestamp: new Date().toISOString(),
         status: "read",
       };
       const finalWithErr = [...nextMessages, fallbackMsg];
+      messagesRef.current = finalWithErr;
       setMessages(finalWithErr);
-      saveCurrentSession(finalWithErr);
     } finally {
-      setIsTyping(false);
+      if (currentEpoch === sessionEpochRef.current) {
+        setIsTyping(false);
+      }
     }
   };
 
-  // Handle Open Main Kak Maya Chat navigation
+  // Handle Open Main Kak Maya Chat navigation (works even when already on chat tab!)
   const handleOpenMainMayaChat = () => {
     stopSpeech();
     onClose();
     const promptText = hasFocusWord
       ? `Hey Kak Maya! I just learned "${wordKey}". Can we chat and practice using it naturally?`
       : "";
-    if (typeof onNavigateTab === "function") {
-      if (promptText) {
-        try {
-          localStorage.setItem("ranglish_target_prompt", promptText);
-        } catch (e) {
-          console.warn("Storage error for Kak Maya chat bridge:", e);
-        }
+    if (promptText) {
+      try {
+        localStorage.setItem("ranglish_target_prompt", promptText);
+      } catch (e) {
+        console.warn("Storage error for Kak Maya chat bridge:", e);
       }
-      onNavigateTab("chat");
-    } else {
-      window.dispatchEvent(
-        new CustomEvent("ranglish_switch_tab", {
-          detail: {
-            tab: "chat",
-            prompt: promptText,
-          },
-        })
-      );
     }
+    if (typeof onNavigateTab === "function") {
+      onNavigateTab("chat");
+    }
+    window.dispatchEvent(
+      new CustomEvent("ranglish_switch_tab", {
+        detail: {
+          tab: "chat",
+          prompt: promptText,
+        },
+      })
+    );
   };
 
   if (!isOpen || typeof document === "undefined") return null;
@@ -476,6 +543,7 @@ export default function MayaCompanionDrawer({
               <button
                 type="button"
                 onClick={toggleSound}
+                aria-label={soundEnabled ? "Matikan efek suara chat" : "Aktifkan efek suara chat"}
                 className={`p-2 rounded-xl border theme-border transition text-xs flex items-center justify-center ${
                   soundEnabled
                     ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30"
@@ -493,6 +561,7 @@ export default function MayaCompanionDrawer({
               <button
                 type="button"
                 onClick={handleClearHistory}
+                aria-label={hasFocusWord ? "Reset obrolan kata ini" : "Reset obrolan cepat"}
                 className="p-2 rounded-xl border theme-border theme-bg-subtle hover:theme-bg-card theme-text-muted hover:text-amber-600 transition"
                 title={hasFocusWord ? "Reset obrolan kata ini" : "Reset obrolan cepat"}
               >
@@ -502,6 +571,7 @@ export default function MayaCompanionDrawer({
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Tutup panel Kak Maya"
                 className="p-2 rounded-xl border theme-border theme-bg-subtle hover:theme-bg-card theme-text-muted hover:theme-text-main transition"
                 title="Tutup Panel"
               >
@@ -574,19 +644,20 @@ export default function MayaCompanionDrawer({
                         }`}
                       >
                         {/* Audio TTS Button for Maya's response */}
-                        {isMaya && (
+                        {isMaya && !msg.isFallbackError && (
                           <button
                             type="button"
                             onClick={() => handleSpeechToggle(msg.id, msg.text)}
+                            aria-label={activeSpeechId === msg.id ? "Hentikan suara Kak Maya" : "Dengarkan suara Kak Maya"}
                             className={`p-1 rounded-md transition ${
                               activeSpeechId === msg.id
                                 ? "text-indigo-600 dark:text-indigo-300 bg-indigo-500/15"
-                                : "hover:text-[#5842f5]"
+                                : "hover:text-[#5842f5] dark:hover:text-[#a5b4fc]"
                             }`}
                             title={activeSpeechId === msg.id ? "Hentikan suara" : "Dengarkan suara Maya"}
                           >
                             {activeSpeechId === msg.id ? (
-                              <VolumeX className="w-3.5 h-3.5 animate-pulse text-indigo-600" />
+                              <VolumeX className="w-3.5 h-3.5 animate-pulse text-indigo-600 dark:text-indigo-300" />
                             ) : (
                               <Volume2 className="w-3.5 h-3.5" />
                             )}
@@ -597,6 +668,7 @@ export default function MayaCompanionDrawer({
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, msg.text)}
+                          aria-label="Salin teks pesan"
                           className="hover:opacity-100 opacity-70 transition p-1"
                           title="Salin teks pesan"
                         >
@@ -610,13 +682,62 @@ export default function MayaCompanionDrawer({
                         <span className="opacity-80">{formatTime(msg.timestamp)}</span>
 
                         {!isMaya && (
-                          <span className="text-[#53bdeb] ml-0.5">
-                            <CheckCheck className="w-3.5 h-3.5 stroke-[2.5]" />
+                          <span
+                            className={`ml-0.5 ${msg.status === "sent" ? "text-white/75" : "text-[#53bdeb]"}`}
+                          >
+                            {msg.status === "sent" ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <CheckCheck className="w-3.5 h-3.5 stroke-[2.5]" />
+                            )}
                           </span>
                         )}
                       </div>
                     </div>
                   </div>
+
+                  {/* Retry button when transient fallback error occurs */}
+                  {isMaya && msg.isFallbackError && msg.failedUserText && (
+                    <button
+                      type="button"
+                      disabled={isTyping}
+                      onClick={() =>
+                        handleSendMessage(msg.failedUserText, {
+                          replaceErrorId: msg.id,
+                          skipAddUserMsg: true,
+                        })
+                      }
+                      className="ml-8 px-3 py-1 rounded-full bg-[#5842f5] hover:bg-[#4338ca] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-xs transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Coba Lagi</span>
+                    </button>
+                  )}
+
+                  {/* Compact correction micro-card if user tried practicing English */}
+                  {isMaya && msg.correction && (msg.correction.betterWay || msg.correction.native_upgrade) && (
+                    <div className="ml-8 max-w-[82%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        {msg.correction.wrong_part && (
+                          <>
+                            <span className="line-through text-rose-500 font-semibold">
+                              {msg.correction.wrong_part}
+                            </span>
+                            <span className="theme-text-faint font-bold">→</span>
+                          </>
+                        )}
+                        <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
+                          {msg.correction.betterWay || msg.correction.native_upgrade}
+                        </span>
+                      </div>
+                      {(msg.correction.short_tip || msg.correction.explanation_id) && (
+                        <p className="theme-text-muted leading-snug">
+                          {msg.correction.short_tip || msg.correction.explanation_id}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -640,6 +761,31 @@ export default function MayaCompanionDrawer({
 
             <div ref={messagesEndRef} />
           </div>
+
+          {/* Contextual AI Reply Hints (if returned on latest reply) */}
+          {(() => {
+            const lastMaya = messages.slice().reverse().find((m) => m.sender === "maya" && !m.isFallbackError);
+            const hints = Array.isArray(lastMaya?.replyHints) ? lastMaya.replyHints : [];
+            if (hints.length === 0) return null;
+            return (
+              <div className="px-3 pt-2 pb-1 border-t theme-border-subtle theme-bg-subtle flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[10px] font-extrabold text-[#5842f5] dark:text-[#a5b4fc] uppercase tracking-wider shrink-0">
+                  Balas:
+                </span>
+                {hints.map((hint, idx) => (
+                  <button
+                    key={`${hint}_${idx}`}
+                    type="button"
+                    disabled={isTyping}
+                    onClick={() => handleSendMessage(hint)}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-semibold theme-bg-card border theme-border hover:border-[#5842f5] theme-text-main whitespace-nowrap shrink-0 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {hint}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Quick Prompt Chips Carousel */}
           <div className="p-3 border-t theme-border-subtle bg-slate-500/5 space-y-2">

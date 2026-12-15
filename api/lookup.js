@@ -43,7 +43,8 @@ async function callGemini(systemPrompt, userPrompt, apiKey, preferredModel = "")
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const geminiTimeoutMs = model === "gemini-3.1-flash-lite-preview" ? 9500 : 5000;
+    const timeoutId = setTimeout(() => controller.abort(), geminiTimeoutMs);
 
     try {
       const response = await fetch(
@@ -102,7 +103,7 @@ async function callGroqLookup({ messages, temperature, max_tokens, groqKey }) {
 
   for (const groqModel of groqModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     try {
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -166,7 +167,7 @@ async function callOpenRouterCascade({
 
   for (const candidateModel of candidates) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
 
     try {
       const response = await fetch(
@@ -201,9 +202,8 @@ async function callOpenRouterCascade({
       lastStatus = response.status || 502;
       lastErrorData = data;
 
-      // Short-circuit immediately on quota/auth failures instead of burning remaining timeout budget
+      // Only short-circuit immediately on auth/billing failures; 429 on one free model should try remaining free pools
       if (
-        response.status === 429 ||
         response.status === 401 ||
         response.status === 402 ||
         response.status === 403

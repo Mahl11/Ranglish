@@ -9,6 +9,18 @@ export {
 } from '../characters/index.js';
 
 const CHAT_STORAGE_KEY = 'ranglish_chat_sessions_v1';
+export const MAYA_VOCAB_CHAT_KEY = 'ranglish_maya_vocab_chat_sessions';
+export const CHAT_CHANGED_EVENT = 'ranglish_chat_changed';
+
+function dispatchChatChanged(detail = {}) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent(CHAT_CHANGED_EVENT, {
+        detail,
+      })
+    );
+  }
+}
 
 /**
  * Loads all chat sessions from localStorage
@@ -17,7 +29,8 @@ export function getAllChatSessions() {
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(CHAT_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch (e) {
     console.warn('Error reading chat sessions from localStorage:', e);
     return {};
@@ -36,12 +49,13 @@ export function getChatSession(sessionKey = 'maya') {
 /**
  * Saves chat messages for a specific session key
  */
-export function saveChatSession(sessionKey = 'maya', messages) {
+export function saveChatSession(sessionKey = 'maya', messages, source = 'local') {
   if (typeof window === 'undefined') return;
   try {
     const all = getAllChatSessions();
-    all[sessionKey] = messages;
+    all[sessionKey] = Array.isArray(messages) ? messages : [];
     localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(all));
+    dispatchChatChanged({ sessionKey, source, drawer: false });
   } catch (e) {
     console.warn('Error saving chat session to localStorage:', e);
   }
@@ -50,14 +64,91 @@ export function saveChatSession(sessionKey = 'maya', messages) {
 /**
  * Clears chat history for a specific session key
  */
-export function clearChatSession(sessionKey = 'maya') {
+export function clearChatSession(sessionKey = 'maya', source = 'local') {
   if (typeof window === 'undefined') return;
   try {
     const all = getAllChatSessions();
     delete all[sessionKey];
     localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(all));
+    dispatchChatChanged({ sessionKey, action: 'clear', source, drawer: false });
   } catch (e) {
     console.warn('Error clearing chat session from localStorage:', e);
+  }
+}
+
+/**
+ * Replaces all full-page Kak Maya chat sessions cleanly (e.g. cloud sync / sign-out)
+ */
+export function replaceAllChatSessions(allSessions = {}, source = 'cloud_sync') {
+  if (typeof window === 'undefined') return {};
+  try {
+    const clean = {};
+    if (allSessions && typeof allSessions === 'object') {
+      for (const [key, list] of Object.entries(allSessions)) {
+        if (!Array.isArray(list)) continue;
+        clean[key] = list.filter((m) => m && !m.isFallbackError && typeof m.text === 'string').slice(-80);
+      }
+    }
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(clean));
+    dispatchChatChanged({ sessionKey: 'all', source, drawer: false });
+    return clean;
+  } catch (e) {
+    console.warn('Error replacing chat sessions:', e);
+    return {};
+  }
+}
+
+/**
+ * Reads all quick vocab Kak Maya drawer sessions
+ */
+export function getAllMayaDrawerChats() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(MAYA_VOCAB_CHAT_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    console.warn('Error reading Maya drawer chats:', e);
+    return {};
+  }
+}
+
+/**
+ * Saves a specific quick vocab Kak Maya drawer session
+ */
+export function saveMayaDrawerChatSession(sessionKey, messages, source = 'local') {
+  if (typeof window === 'undefined' || !sessionKey) return;
+  try {
+    const all = getAllMayaDrawerChats();
+    all[sessionKey] = (Array.isArray(messages) ? messages : [])
+      .filter((m) => m && !m.isFallbackError)
+      .slice(-60);
+    localStorage.setItem(MAYA_VOCAB_CHAT_KEY, JSON.stringify(all));
+    dispatchChatChanged({ sessionKey, source, drawer: true });
+  } catch (e) {
+    console.warn('Error saving Maya drawer chat session:', e);
+  }
+}
+
+/**
+ * Replaces all quick vocab Kak Maya drawer sessions cleanly
+ */
+export function replaceAllMayaDrawerChats(allSessions = {}, source = 'cloud_sync') {
+  if (typeof window === 'undefined') return {};
+  try {
+    const clean = {};
+    if (allSessions && typeof allSessions === 'object') {
+      for (const [key, list] of Object.entries(allSessions)) {
+        if (!Array.isArray(list)) continue;
+        clean[key] = list.filter((m) => m && !m.isFallbackError && typeof m.text === 'string').slice(-60);
+      }
+    }
+    localStorage.setItem(MAYA_VOCAB_CHAT_KEY, JSON.stringify(clean));
+    dispatchChatChanged({ sessionKey: 'all', source, drawer: true });
+    return clean;
+  } catch (e) {
+    console.warn('Error replacing Maya drawer chats:', e);
+    return {};
   }
 }
 
@@ -94,7 +185,7 @@ export async function sendChatMessage(characterId = 'maya', message, previousMes
   const history = buildCleanChatHistory(previousMessages, cleanMsg, 8);
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 14000);
+  const timeoutId = setTimeout(() => controller.abort(), 22000);
 
   try {
     const response = await fetch('/api/chat', {

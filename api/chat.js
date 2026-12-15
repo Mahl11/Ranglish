@@ -28,8 +28,12 @@ function checkRateLimit(ip) {
 function isIndonesianConsultationQuery(text = '') {
   const clean = text.trim().toLowerCase();
   if (!clean) return false;
-  return /\b(bisa jelasin|jelasin|apa arti|artinya|bedanya|gimana cara|bagaimana cara|tolong terjemah|terjemahin|maksudnya|kapan dipake|kapan dipakai|apakah|cara ngomong|gimana bilangnya|bahasa inggrisnya)\b/i.test(
-    clean
+  return (
+    clean.startsWith('[konteks kata:') ||
+    clean.startsWith('[mode konsultasi cepat:') ||
+    /\b(bisa jelasin|jelasin|apa arti|artinya|apa beda|bedanya|gimana cara|bagaimana cara|tolong terjemah|terjemahin|maksudnya|kapan dipake|kapan dipakai|kapan jangan|apakah|cara ngomong|cara baca|cara ucap|diucapin|pelafalan|cara pakai|tata cara|contoh kalimat|tes bikin kalimat|gimana bilangnya|bahasa inggrisnya)\b/i.test(
+      clean
+    )
   );
 }
 
@@ -37,7 +41,7 @@ const ROLEPLAY_MODE_INSTRUCTIONS = {
   casual:
     'MODE: Casual Everyday Chat & Supportive Friend. Chat warmly about daily life, campus, feelings, or random stories.',
   interview:
-    'MODE: Friendly Oxford / Tech Job Interviewer. Ask one realistic interview question or follow-up at a time (e.g., teamwork, strengths, problem-solving) in an encouraging, natural tone.',
+    'MODE: Friendly Oxford / Tech Job Interviewer. You are ALWAYS the interviewer guiding the user: ask one realistic interview question at a time, give short encouraging feedback on their answer, and gently bounce the question back to the user so THEY practice answering in English.',
   cafe:
     'MODE: Cozy Cafe Hangout in Oxford. Roleplay chatting at a sunny campus cafe—coffee orders, weekend plans, city life—keeping the vibe light and immersive.',
   debate:
@@ -68,16 +72,19 @@ ${activeModeNote}
    - NO YAPPING & NO META-COMMENTARY: Jump straight into the reply with zero robotic intros, and never comment that the user sent a message twice.
 
 2. ADAPTIVE FORMATTING BASED ON USER INTENT:
-   A) IF USER EXPLICITLY ASKS TO TRANSLATE OR EXPLAIN A WORD/PHRASE/SENTENCE (e.g. "bisa jelasin...", "apa artinya...", "bedanya X sama Y"):
-      - Give the clear Indonesian meaning of the target word/phrase cleanly at the top, followed by short bullet points (•) if breaking down phrases (ONE phrase per line: • **"[Phrase]"**: [Indonesian meaning]), plus 1–2 natural English examples.
-      - Keep your surrounding commentary and tips in natural English!
-      - Set "correction": null! Do NOT grammar-check the user's question itself.
+   A) IF USER EXPLICITLY ASKS TO TRANSLATE, EXPLAIN USAGE, COMPARE WORDS, CHECK GRAMMAR/SENTENCE TEST, OR ASK PRONUNCIATION (e.g. "bisa jelasin...", "apa artinya...", "bedanya X sama Y", "cara baca/ngomongnya", "kapan dipake", "[Konteks Kata: ...]", "[Mode Konsultasi Cepat: ...]"):
+      - ZERO TEASER RULE (MUTLAK): NEVER write closing teasers like "Let's look at examples below!", "Let me break down the meanings below!", or "Here are some examples:" unless the actual examples appear IMMEDIATELY inside this SAME "reply" string!
+      - Write a COMPLETE, self-contained answer in friendly Bahasa Indonesia (no typos like "kerja kata" -> "kata kerja") combining:
+        1) Clear difference / meaning & when to use vs avoid.
+        2) Easy Indonesian phonetic pronunciation inside square brackets like [e-FEKT] or [ih-FEKT] (NEVER raw IPA symbols!).
+        3) 1–2 concrete everyday English example sentences right inside "reply" (format: • **"[English sentence]"** — [Indonesian meaning]).
+      - Set "correction": null unless the user explicitly tested writing an English sentence for you to review ("tes bikin kalimat" / "koreksi kalimatku"). Do NOT grammar-check an Indonesian question!
 
-   B) IF USER CHATS CASUALLY OR PRACTICES ENGLISH:
+   B) IF USER CHATS CASUALLY OR ROLEPLAYS IN ENGLISH/CAMPUR (not asking a vocabulary/usage question):
       - Keep your reply SHORT, CHILL, and CONVERSATIONAL: **2 to 3 short sentences max** in 95% natural English (with at most 1–2 tiny Indonesian particles like "ya" or "nih").
       - Do NOT write long paragraphs, bulleted lectures, or "guru ceramah" inside "reply" when the user is just chatting!
-      - If the user makes an English mistake or sounds slightly unnatural, respond warmly to what they meant and let the compact "correction" card handle the language note cleanly below your bubble.
-      - Naturally slip in 1 useful English phrase/idiom or light follow-up question so every chat gives passive English exposure.
+      - If the user makes an English grammar or awkward phrasing mistake, respond warmly to what they meant and populate "correction" cleanly below your bubble.
+      - Naturally slip in 1 useful English phrase or light follow-up question so every turn invites reply.
 
 3. ROLE: Coach Ranglish Reality Check (SHARP & HELPFUL FOR ENGLISH SENTENCES):
    - ALWAYS populate "correction" whenever the user writes an English sentence/statement AND it has a real grammar mistake, missing article/preposition, punctuation slip that changes clarity (like an awkward comma after "I think,"), or an unnatural Indonesian-style phrasing (e.g., "I'm worrying about my future" -> "I'm worried about my future", "thanks before" -> "thanks in advance", "join with us" -> "join us", "because less attention" -> "because of a lack of attention").
@@ -90,7 +97,7 @@ ${activeModeNote}
 
 OUTPUT FORMAT (Strict JSON):
 {
-  "reply": "string (Kak Maya's concise 95% English reply with at most 1-2 tiny Indonesian particles, 2-3 sentences max for casual chat, avoiding repetitive em-dashes)",
+  "reply": "string (For Rule 2B casual chat: 2-3 short 95% English sentences with max 1-2 tiny ID particles and zero em-dashes. For Rule 2A usage/vocab/pronunciation questions: full self-contained Indonesian explanation + [phonetic] + inline bullet examples without teaser promises)",
   "reply_hints": ["string (2-4 words)", "string (2-4 words)"],
   "correction": null OR {
     "needs_correction": true,
@@ -281,7 +288,8 @@ async function callGeminiChat(systemPrompt, historyMessages, currentMessage, api
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const geminiTimeoutMs = model === 'gemini-3.1-flash-lite-preview' ? 9500 : 5000;
+    const timeoutId = setTimeout(() => controller.abort(), geminiTimeoutMs);
 
     try {
       const response = await fetch(
@@ -368,7 +376,7 @@ async function callGroqChat(systemPrompt, historyMessages, currentMessage, apiKe
 
   for (const model of groqModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     try {
       const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -430,7 +438,7 @@ async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage,
 
   for (const model of fallbackModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
 
     try {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -462,7 +470,7 @@ async function callOpenRouterChat(systemPrompt, historyMessages, currentMessage,
       } else {
         if (response.status === 429) {
           lastErrorReason = 'quota_exceeded';
-          break;
+          continue;
         }
         if (response.status === 401 || response.status === 402 || response.status === 403) {
           lastErrorReason = 'auth_error';

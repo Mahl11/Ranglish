@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   maya,
   getChatSession,
   saveChatSession,
   clearChatSession,
   sendChatMessage,
-  getRealisticBusyMessage
+  getRealisticBusyMessage,
+  CHAT_CHANGED_EVENT
 } from '../services/chatService';
 import { speakText, stopSpeech } from '../services/speech';
-import { saveLearnedVocabToBank } from '../services/storage';
+import { saveLearnedVocabToBank, saveVocabItem } from '../services/storage';
 import { saveWordToCloud } from '../services/supabase';
 import { lookupWordBreakdown } from '../services/openrouter';
 import { generateWordBreakdownFallback, fetchLiveTranslation } from '../services/freeTranslator';
@@ -65,12 +67,20 @@ const ROLEPLAY_MODES = [
   { id: 'debate', label: 'Debat Ringan', hint: 'Adu opini santai tentang topik keseharian dalam English' },
 ];
 
+function getLocalDateKey(d = new Date()) {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function formatDateBadge(dateKey) {
   if (!dateKey) return null;
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date();
+  const now = new Date();
+  const todayKey = getLocalDateKey(now);
+  const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = yesterday.toISOString().slice(0, 10);
+  const yesterdayKey = getLocalDateKey(yesterday);
 
   if (dateKey === todayKey) return 'Hari Ini';
   if (dateKey === yesterdayKey) return 'Kemarin';
@@ -154,6 +164,7 @@ export default function ChatPractice() {
   const inputRef = useRef(null);
   const recognitionRef = useRef(null);
   const micBaseTextRef = useRef('');
+  const micStoppedManuallyRef = useRef(false);
   const pendingTimeoutsRef = useRef([]);
   const autoTtsRef = useRef(isAutoTtsEnabled);
   const forceScrollRef = useRef(false);
@@ -205,7 +216,29 @@ export default function ChatPractice() {
     }
 
     const scrollTimer = setTimeout(() => scrollToBottom(false), 50);
+
+    const handleChatCloudSync = (e) => {
+      if (e.detail?.source !== 'cloud_sync' || e.detail?.drawer) return;
+      const refreshed = getChatSession(MAYA_SESSION_KEY);
+      setMessages(refreshed);
+      const latestBot = refreshed.slice().reverse().find((m) => m.sender === 'bot');
+      if (latestBot && latestBot.correction) {
+        const userIdx = refreshed.findIndex((m) => m.id === latestBot.id) - 1;
+        setActiveCorrection({
+          ...latestBot.correction,
+          userText: userIdx >= 0 && refreshed[userIdx] ? refreshed[userIdx].text : ''
+        });
+      } else {
+        setActiveCorrection(null);
+      }
+      if (refreshed.length > 0) {
+        setTimeout(() => scrollToBottom(false), 60);
+      }
+    };
+
+    window.addEventListener(CHAT_CHANGED_EVENT, handleChatCloudSync);
     return () => {
+      window.removeEventListener(CHAT_CHANGED_EVENT, handleChatCloudSync);
       clearTimeout(scrollTimer);
       pendingTimeoutsRef.current.forEach((id) => clearTimeout(id));
       pendingTimeoutsRef.current = [];
@@ -248,6 +281,7 @@ export default function ChatPractice() {
   };
 
   const stopMicCapture = (playStopTone = true) => {
+    micStoppedManuallyRef.current = true;
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -271,6 +305,9 @@ export default function ChatPractice() {
       return;
     }
 
+    stopSpeech();
+    setPlayingMessageId(null);
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     try {
       const recognition = new SpeechRecognition();
@@ -279,7 +316,7 @@ export default function ChatPractice() {
       recognition.interimResults = true;
 
       micBaseTextRef.current = inputText.trim();
-      let stoppedManually = false;
+      micStoppedManuallyRef.current = false;
 
       recognition.onstart = () => {
         setIsMicListening(true);
@@ -306,7 +343,7 @@ export default function ChatPractice() {
         } else if (event?.error && event.error !== 'aborted' && event.error !== 'no-speech') {
           setMicError('Dikte suara terhenti sementara. Coba klik mic lagi.');
         }
-        stoppedManually = true;
+        micStoppedManuallyRef.current = true;
         setIsMicListening(false);
         setMicRecordingPause(false);
       };
@@ -315,7 +352,7 @@ export default function ChatPractice() {
         recognitionRef.current = null;
         setIsMicListening(false);
         setMicRecordingPause(false);
-        if (!stoppedManually) {
+        if (!micStoppedManuallyRef.current) {
           playSfx('micStop');
         }
       };
@@ -332,6 +369,7 @@ export default function ChatPractice() {
   const handleToggleTranslation = async (msg) => {
     if (!msg?.id || !msg?.text) return;
     const existing = translationsById[msg.id];
+    if (existing?.loading) return;
     if (existing?.text) {
       setTranslationsById((prev) => ({
         ...prev,
@@ -493,7 +531,7 @@ export default function ChatPractice() {
     const vocabPayload = {
       teks_asli: cleanWord,
       word: cleanWord,
-      arti: `[Native Upgrade] ${roast || 'Versi luwes ala native speaker'}`,
+      arti: roast || 'Versi natural ala native speaker',
       cara_baca: '',
       penggunaan: context?.dialogueExample ? [context.dialogueExample] : [`"${cleanWord}"`],
       catatan: `Coach Ranglish: Kalimat "${userText || ''}" di-upgrade jadi "${cleanWord}". Review: ${roast || ''}`,
@@ -503,6 +541,7 @@ export default function ChatPractice() {
 
     try {
       saveLearnedVocabToBank(cleanWord, vocabPayload);
+      saveVocabItem(vocabPayload, cleanWord);
       await saveWordToCloud(vocabPayload);
       window.dispatchEvent(new CustomEvent('ranglish_history_changed'));
       setSavedToBankId(cleanWord);
@@ -567,7 +606,7 @@ export default function ChatPractice() {
     }
 
     const nowDate = new Date();
-    const dateKey = nowDate.toISOString().slice(0, 10);
+    const dateKey = getLocalDateKey(nowDate);
     const userMessageId = `user_${Date.now()}`;
     const userMsg = {
       id: userMessageId,
@@ -578,6 +617,9 @@ export default function ChatPractice() {
       timestamp: nowDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
+    const errorIdx = replaceErrorId
+      ? messages.findIndex((m) => m.id === replaceErrorId)
+      : -1;
     const baseMessages = replaceErrorId
       ? messages.filter((m) => m.id !== replaceErrorId)
       : messages;
@@ -589,7 +631,7 @@ export default function ChatPractice() {
     }
 
     forceScrollRef.current = true;
-    setMessages(updatedMessages);
+    setMessages(skipAddUserMsg && errorIdx >= 0 ? messages : updatedMessages);
     saveChatSession(MAYA_SESSION_KEY, updatedMessages);
     setIsLoading(true);
     setIsCharacterTyping(false);
@@ -663,7 +705,7 @@ export default function ChatPractice() {
         isFallbackError: !!responseData.isFallbackError,
         errorReason: responseData.isFallbackError ? responseData.errorReason || 'provider_busy' : null,
         failedUserText: responseData.isFallbackError ? textToSend : null,
-        dateKey: botNow.toISOString().slice(0, 10),
+        dateKey: getLocalDateKey(botNow),
         timestamp: botNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
 
@@ -680,11 +722,16 @@ export default function ChatPractice() {
 
       forceScrollRef.current = true;
       setMessages((prev) => {
-        const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
-        const withRead = skipAddUserMsg
-          ? cleaned
-          : cleaned.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m));
-        const finalMessages = [...withRead, botMsg];
+        let finalMessages;
+        if (replaceErrorId && prev.some((m) => m.id === replaceErrorId)) {
+          finalMessages = prev.map((m) => (m.id === replaceErrorId ? botMsg : m));
+        } else {
+          const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
+          const withRead = skipAddUserMsg
+            ? cleaned
+            : cleaned.map((m) => (m.id === userMessageId ? { ...m, status: 'read' } : m));
+          finalMessages = [...withRead, botMsg];
+        }
         saveChatSession(MAYA_SESSION_KEY, finalMessages);
         return finalMessages;
       });
@@ -704,13 +751,18 @@ export default function ChatPractice() {
         isFallbackError: true,
         errorReason: 'network_error',
         failedUserText: textToSend,
-        dateKey: errNow.toISOString().slice(0, 10),
+        dateKey: getLocalDateKey(errNow),
         timestamp: errNow.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       forceScrollRef.current = true;
       setMessages((prev) => {
-        const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
-        const finalMessages = [...cleaned, errorMsg];
+        let finalMessages;
+        if (replaceErrorId && prev.some((m) => m.id === replaceErrorId)) {
+          finalMessages = prev.map((m) => (m.id === replaceErrorId ? errorMsg : m));
+        } else {
+          const cleaned = replaceErrorId ? prev.filter((m) => m.id !== replaceErrorId) : prev;
+          finalMessages = [...cleaned, errorMsg];
+        }
         saveChatSession(MAYA_SESSION_KEY, finalMessages);
         return finalMessages;
       });
@@ -795,7 +847,7 @@ export default function ChatPractice() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto w-full h-[calc(100vh-148px)] lg:h-[calc(100vh-56px)] flex flex-col theme-bg-card border theme-border rounded-[28px] theme-card-shadow overflow-hidden relative transition-all">
+    <div className="max-w-4xl mx-auto w-full h-[calc(100dvh-160px)] lg:h-[calc(100dvh-56px)] flex flex-col theme-bg-card border theme-border rounded-[28px] theme-card-shadow overflow-hidden relative transition-all">
       {/* 1. OXFORD STUDY ROOM BANNER HEADER + QUICK ROLEPLAY PILLS */}
       <div className="maya-study-banner border-b theme-border shrink-0 relative overflow-hidden">
         <div className="p-3.5 sm:px-5 pb-3 flex flex-wrap items-center justify-between gap-3 relative z-10">
@@ -893,6 +945,7 @@ export default function ChatPractice() {
             <button
               type="button"
               onClick={() => setShowConfirmReset(true)}
+              aria-label="Reset riwayat chat Kak Maya"
               title="Reset riwayat chat Kak Maya"
               className="p-2 rounded-full theme-bg-card/85 backdrop-blur-xs border theme-border theme-text-muted hover:text-rose-500 hover:border-rose-500/35 transition-colors cursor-pointer shadow-2xs"
             >
@@ -1296,6 +1349,7 @@ export default function ChatPractice() {
                                   msg.correction.betterWay || msg.correction.native_upgrade
                                 )
                               }
+                              aria-label="Dengarkan versi natural"
                               title="Dengarkan versi natural"
                               className="p-1 rounded-md hover:bg-black/5 transition-colors cursor-pointer"
                             >
@@ -1362,12 +1416,13 @@ export default function ChatPractice() {
       {/* 5. CHAT INPUT BAR */}
       <div className="p-3.5 sm:p-4 border-t theme-border theme-bg-card shrink-0 space-y-2">
         {showScrollBottom && (
-          <div className="absolute right-4 bottom-28 z-20 animate-fade-in">
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-28 z-20 animate-fade-in">
             <button
               type="button"
               onClick={() => scrollToBottom(true)}
+              aria-label="Gulir ke pesan terbaru"
               title="Gulir ke pesan terbaru"
-              className="relative w-10 h-10 rounded-full theme-bg-card border theme-border shadow-lg flex items-center justify-center theme-text-main hover:bg-black/5 active:scale-95 transition-all cursor-pointer group"
+              className="relative w-10 h-10 rounded-full theme-bg-card border theme-border shadow-lg flex items-center justify-center theme-text-main hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer group"
             >
               <ArrowDown className="w-4 h-4 group-hover:translate-y-0.5 transition-transform" />
               {hasNewUnreadBelow && (
@@ -1418,7 +1473,7 @@ export default function ChatPractice() {
           <p className="text-[11px] font-semibold text-rose-500 px-1">{micError}</p>
         )}
 
-        <div className="flex items-end gap-2 rounded-full theme-bg-subtle border theme-border px-3.5 py-2 transition-all focus-within:border-[#5842f5] focus-within:ring-2 focus-within:ring-[#5842f5]/20 shadow-2xs">
+        <div className="flex items-end gap-2 rounded-2xl theme-bg-subtle border theme-border px-3.5 py-2 transition-all focus-within:border-[#5842f5] focus-within:ring-2 focus-within:ring-[#5842f5]/20 shadow-2xs">
           <Sparkles className="w-4 h-4 text-[#5842f5] shrink-0 mb-2 hidden sm:block opacity-80" />
 
           <textarea
@@ -1478,10 +1533,19 @@ export default function ChatPractice() {
         </div>
       </div>
 
-      {/* COACH RANGLISH REALITY CHECK MODAL */}
-      {showCorrectionModal && activeCorrection && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="theme-bg-card border theme-border rounded-[28px] p-5 sm:p-7 max-w-lg w-full space-y-4 theme-card-shadow border-l-6 border-l-[#5842f5] animate-scale-up max-h-[85vh] overflow-y-auto">
+      {/* COACH RANGLISH REALITY CHECK MODAL (Portaled above page container) */}
+      {showCorrectionModal && activeCorrection && typeof document !== 'undefined' && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Coach Ranglish Reality Check"
+          onClick={() => setShowCorrectionModal(false)}
+          className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="theme-bg-card border theme-border rounded-[28px] p-5 sm:p-7 max-w-lg w-full space-y-4 theme-card-shadow border-l-6 border-l-[#5842f5] animate-scale-up max-h-[85vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between border-b theme-border pb-3.5 flex-wrap gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <MayaMascotAvatar mood="surprised" size="md" />
@@ -1516,6 +1580,7 @@ export default function ChatPractice() {
                 <button
                   type="button"
                   onClick={() => setShowCorrectionModal(false)}
+                  aria-label="Tutup Reality Check"
                   title="Tutup Reality Check"
                   className="w-8 h-8 rounded-full theme-bg-subtle border theme-border theme-text-muted hover:theme-text-main transition-colors flex items-center justify-center text-sm font-bold cursor-pointer"
                 >
@@ -1526,7 +1591,7 @@ export default function ChatPractice() {
 
             {(activeCorrection.explanation_id || activeCorrection.roast) && (
               <div className="space-y-1.5">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 flex items-center gap-1.5">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
                   <span className="text-sm">💥</span>{' '}
                   {activeCorrection.issue_type === 'Grammar Error'
                     ? 'EVALUASI GRAMMAR:'
@@ -1545,14 +1610,14 @@ export default function ChatPractice() {
             {activeCorrection.betterWay && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-600 flex items-center gap-1.5">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                     <span className="text-sm">✨</span> NATIVE UPGRADE:
                   </span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
                       onClick={() => handleTriggerBreakdown(activeCorrection.betterWay)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-700 border border-amber-500/25 hover:bg-amber-500/20 transition-colors cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 transition-colors cursor-pointer shrink-0"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       <span>Bedah Kata</span>
@@ -1564,16 +1629,16 @@ export default function ChatPractice() {
                         handleSaveToBankKata(
                           activeCorrection.betterWay,
                           activeCorrection.userText,
-                          activeCorrection.roast,
+                          activeCorrection.explanation_id || activeCorrection.roast,
                           activeCorrection.situationalContext
                         )
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#5842f5]/10 text-[#5842f5] border border-[#5842f5]/25 hover:bg-[#5842f5]/20 transition-colors cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#5842f5]/10 text-[#5842f5] dark:text-[#c9c2ff] border border-[#5842f5]/25 hover:bg-[#5842f5]/20 transition-colors cursor-pointer shrink-0"
                     >
-                      {savedToBankId === activeCorrection.betterWay ? (
+                      {savedToBankId === activeCorrection.betterWay.trim().toLowerCase() ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <span className="text-emerald-600 font-bold">Tersimpan!</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">Tersimpan!</span>
                         </>
                       ) : (
                         <>
@@ -1591,7 +1656,7 @@ export default function ChatPractice() {
                       {copiedId === 'native_upgrade' ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          <span className="text-emerald-600 font-bold">Tersalin!</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">Tersalin!</span>
                         </>
                       ) : (
                         <>
@@ -1602,7 +1667,7 @@ export default function ChatPractice() {
                     </button>
                   </div>
                 </div>
-                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 text-sm sm:text-[14.5px] font-bold">
+                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-sm sm:text-[14.5px] font-bold">
                   {activeCorrection.betterWay}
                 </div>
               </div>
@@ -1647,13 +1712,23 @@ export default function ChatPractice() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* RESET CONFIRMATION MODAL */}
-      {showConfirmReset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="theme-bg-card border theme-border rounded-3xl p-6 max-w-sm w-full space-y-4 theme-card-shadow text-center">
+      {/* RESET CONFIRMATION MODAL (Portaled above page container) */}
+      {showConfirmReset && typeof document !== 'undefined' && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Konfirmasi hapus riwayat chat"
+          onClick={() => setShowConfirmReset(false)}
+          className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="theme-bg-card border theme-border rounded-3xl p-6 max-w-sm w-full space-y-4 theme-card-shadow text-center"
+          >
             <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-500">
               <Trash2 className="w-6 h-6" />
             </div>
@@ -1683,7 +1758,8 @@ export default function ChatPractice() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* SLIDE-OVER WORD BREAKDOWN DRAWER */}
