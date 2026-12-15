@@ -66,6 +66,7 @@ import { generateSentencePhonetics, VOCAB_MAP } from '../src/utils/sentenceTrans
 import configHandler from '../api/config.js';
 import { detectOutOfScopeQuery, buildOutOfScopeReply } from '../api/chat.js';
 import { prioritizeHealthyModels, markModelUnhealthy, clearModelCooldown, resetModelCooldowns } from '../api/_lib/llmHealth.js';
+import { computeAnchoredWindowPos } from '../src/utils/floatingPosition.js';
 import {
   registerLocalAccount,
   signInLocalAccount,
@@ -812,4 +813,34 @@ test('Kak Maya Scope Guardrail & Smart LLM Cooldown: tolak coding python 0-token
     globalThis.sessionStorage = originalSession;
     globalThis.window = originalWin;
   }
+});
+
+test('QuickVocab Anchoring: jendela Cari Vocab selalu muncul tepat dari kuadran tombol yang diklik', () => {
+  // 1. Tombol di kanan-bawah -> jendela menempel kanan-bawah (transformOrigin bottom right), tidak loncat ke kiri
+  const bottomRightBtn = { left: 1120, top: 640, right: 1250, bottom: 684 };
+  const brPos = computeAnchoredWindowPos(bottomRightBtn, 360, 340, 1280, 720);
+  assert.equal(brPos.transformOrigin, 'bottom right');
+  assert.equal(brPos.x, 1250 - 360);
+  assert.equal(brPos.y, 684 - 340);
+
+  // 2. Tombol digeser ke kiri-atas -> jendela menempel kiri-atas
+  const topLeftBtn = { left: 24, top: 24, right: 154, bottom: 68 };
+  const tlPos = computeAnchoredWindowPos(topLeftBtn, 360, 340, 1280, 720);
+  assert.equal(tlPos.transformOrigin, 'top left');
+  assert.equal(tlPos.x, 24);
+  assert.equal(tlPos.y, 24);
+
+  // 3. Tombol digeser ke kiri-bawah -> tumbuh ke kanan & ke atas
+  const bottomLeftBtn = { left: 24, top: 640, right: 154, bottom: 684 };
+  const blPos = computeAnchoredWindowPos(bottomLeftBtn, 360, 340, 1280, 720);
+  assert.equal(blPos.transformOrigin, 'bottom left');
+  assert.equal(blPos.x, 24);
+  assert.equal(blPos.y, 684 - 340);
+
+  // 4. Tombol di pojok atas-kanan -> tumbuh ke kiri & ke bawah, tetap ter-clamp di viewport
+  const topRightBtn = { left: 1120, top: 20, right: 1260, bottom: 64 };
+  const trPos = computeAnchoredWindowPos(topRightBtn, 360, 340, 1280, 720);
+  assert.equal(trPos.transformOrigin, 'top right');
+  assert.equal(trPos.x, 1260 - 360);
+  assert.equal(trPos.y, 20);
 });

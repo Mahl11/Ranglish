@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Search,
@@ -27,13 +27,14 @@ import { speakText, stopSpeech } from "../services/speech";
 import { saveVocabItem, getVocabHistory } from "../services/storage";
 import { generateSentencePhonetics } from "../utils/sentenceTranslator";
 import { classifyText, sanitizeResultPayload, detectInvalidInputType } from "../utils/textClassifier";
+import { clampFloatingBox, computeAnchoredWindowPos } from "../utils/floatingPosition";
 import FormattedText from "./FormattedText";
 import MayaCompanionDrawer from "./MayaCompanionDrawer";
 import MayaMascotAvatar from "./MayaMascotAvatar";
 
 const QUICK_SAMPLE_WORDS = ["worth it", "overwhelmed", "figure out", "catch up"];
 const FAB_POS_KEY = "ranglish_quick_vocab_fab_pos";
-const WIN_POS_KEY = "ranglish_quick_vocab_win_pos";
+const LEGACY_WIN_POS_KEY = "ranglish_quick_vocab_win_pos";
 
 function hasRawIpaSymbols(str) {
   return /[əɔɪʊɛæʌɑʃʒθðŋːˈˌ]/.test(String(str || ""));
@@ -50,31 +51,12 @@ function normalizeDisplayWord(raw) {
 
 function clampFabPos(x, y, width = 236, height = 48) {
   if (typeof window === "undefined") return { x, y };
-  const maxX = Math.max(12, window.innerWidth - width - 12);
-  const maxY = Math.max(12, window.innerHeight - height - 12);
-  return {
-    x: Math.min(Math.max(12, x), maxX),
-    y: Math.min(Math.max(12, y), maxY),
-  };
-}
-
-function getDefaultWindowPos() {
-  if (typeof window === "undefined") return { x: 256, y: 20 };
-  const isDesktop = window.innerWidth >= 1024;
-  return {
-    x: isDesktop ? Math.max(16, window.innerWidth - 380) : 12,
-    y: isDesktop ? 20 : 72,
-  };
+  return clampFloatingBox(x, y, width, height, window.innerWidth, window.innerHeight, 12);
 }
 
 function clampWindowPos(x, y, width = 340, height = 420) {
   if (typeof window === "undefined") return { x, y };
-  const maxX = Math.max(12, window.innerWidth - width - 12);
-  const maxY = Math.max(12, window.innerHeight - height - 12);
-  return {
-    x: Math.min(Math.max(12, x), maxX),
-    y: Math.min(Math.max(12, y), maxY),
-  };
+  return clampFloatingBox(x, y, width, height, window.innerWidth, window.innerHeight, 12);
 }
 
 function parseQuickExample(ex) {
@@ -177,25 +159,16 @@ export default function QuickVocabDrawer({
     return null;
   });
   const [isDragging, setIsDragging] = useState(false);
-  const [winPos, setWinPos] = useState(() => {
-    try {
-      const saved = localStorage.getItem(WIN_POS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed?.x === "number" && typeof parsed?.y === "number") {
-          return clampWindowPos(parsed.x, parsed.y);
-        }
-      }
-    } catch {
-      // ignore invalid saved window coordinates
-    }
-    return null;
-  });
+  const [winPos, setWinPos] = useState(null);
+  const [winTransformOrigin, setWinTransformOrigin] = useState("bottom right");
   const [isWinDragging, setIsWinDragging] = useState(false);
 
   const inputRef = useRef(null);
   const fabRef = useRef(null);
+  const cariVocabBtnRef = useRef(null);
   const winRef = useRef(null);
+  const anchorRectRef = useRef(null);
+  const userMovedWindowRef = useRef(false);
   const dragRef = useRef({
     active: false,
     startX: 0,
@@ -220,7 +193,16 @@ export default function QuickVocabDrawer({
   const quickLookupSeqRef = useRef(0);
   const searchAreaRef = useRef(null);
 
-  // Re-clamp floating dock & window positions on viewport resize OR when tab changes (1 vs 2 buttons width!)
+  // Bersihkan koordinat jendela usang agar jendela selalu muncul dari posisi tombol Cari Vocab
+  useEffect(() => {
+    try {
+      localStorage.removeItem(LEGACY_WIN_POS_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Re-clamp floating dock & anchored window positions on viewport resize OR when tab changes
   useEffect(() => {
     const syncBounds = () => {
       if (fabPos && fabRef.current) {
@@ -229,10 +211,22 @@ export default function QuickVocabDrawer({
           prev ? clampFabPos(prev.x, prev.y, rect.width || 236, rect.height || 48) : null
         );
       }
-      if (winPos) {
-        const ww = winRef.current?.offsetWidth || 340;
-        const wh = winRef.current?.offsetHeight || 420;
-        setWinPos((prev) => (prev ? clampWindowPos(prev.x, prev.y, ww, wh) : null));
+      if (isOpen && winRef.current) {
+        const ww = winRef.current.offsetWidth || 350;
+        const wh = winRef.current.offsetHeight || 360;
+        if (!userMovedWindowRef.current && anchorRectRef.current) {
+          const anchored = computeAnchoredWindowPos(
+            anchorRectRef.current,
+            ww,
+            wh,
+            window.innerWidth,
+            window.innerHeight
+          );
+          setWinPos({ x: anchored.x, y: anchored.y });
+          setWinTransformOrigin(anchored.transformOrigin);
+        } else {
+          setWinPos((prev) => (prev ? clampWindowPos(prev.x, prev.y, ww, wh) : null));
+        }
       }
     };
 
@@ -242,7 +236,37 @@ export default function QuickVocabDrawer({
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", syncBounds);
     };
-  }, [activeTab, Boolean(fabPos), Boolean(winPos)]);
+  }, [activeTab, isOpen, Boolean(fabPos)]);
+
+  // Keep bottom/corner glued cleanly to the trigger button even as content expands after search
+  useLayoutEffect(() => {
+    if (!isOpen || !winRef.current) return undefined;
+    const el = winRef.current;
+
+    const updateAnchored = () => {
+      if (userMovedWindowRef.current || !anchorRectRef.current) return;
+      const ww = el.offsetWidth || 350;
+      const wh = el.offsetHeight || 360;
+      const anchored = computeAnchoredWindowPos(
+        anchorRectRef.current,
+        ww,
+        wh,
+        window.innerWidth,
+        window.innerHeight
+      );
+      setWinPos({ x: anchored.x, y: anchored.y });
+      setWinTransformOrigin(anchored.transformOrigin);
+    };
+
+    updateAnchored();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(updateAnchored);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [isOpen, result, isLoading, showMoreExamples]);
 
   // Dismiss autocomplete suggestions on click outside
   useEffect(() => {
@@ -256,11 +280,67 @@ export default function QuickVocabDrawer({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [showSuggestions]);
 
+  const measureAnchorRect = (explicitRect = null) => {
+    if (explicitRect) {
+      return {
+        left: explicitRect.left,
+        top: explicitRect.top,
+        right: explicitRect.right,
+        bottom: explicitRect.bottom,
+      };
+    }
+    const targetEl = cariVocabBtnRef.current || fabRef.current;
+    if (targetEl) {
+      const r = targetEl.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    }
+    if (fabPos && typeof window !== "undefined") {
+      return {
+        left: fabPos.x,
+        top: fabPos.y,
+        right: fabPos.x + 128,
+        bottom: fabPos.y + 44,
+      };
+    }
+    if (typeof window !== "undefined") {
+      const bottomOffset = activeTab === "chat" ? (window.innerWidth >= 1024 ? 96 : 152) : (window.innerWidth >= 1024 ? 28 : 96);
+      const rightOffset = window.innerWidth >= 1024 ? 28 : 16;
+      return {
+        left: Math.max(12, window.innerWidth - rightOffset - 132),
+        top: Math.max(12, window.innerHeight - bottomOffset - 46),
+        right: Math.max(120, window.innerWidth - rightOffset),
+        bottom: Math.max(56, window.innerHeight - bottomOffset),
+      };
+    }
+    return null;
+  };
+
+  const openDrawerFromAnchor = (explicitRect = null) => {
+    const rect = measureAnchorRect(explicitRect);
+    anchorRectRef.current = rect;
+    userMovedWindowRef.current = false;
+    if (typeof window !== "undefined") {
+      const estW = Math.min(window.innerWidth - 24, window.innerWidth >= 640 ? 360 : 340);
+      const estH = 340;
+      const anchored = computeAnchoredWindowPos(
+        rect,
+        estW,
+        estH,
+        window.innerWidth,
+        window.innerHeight
+      );
+      setWinPos({ x: anchored.x, y: anchored.y });
+      setWinTransformOrigin(anchored.transformOrigin);
+    }
+    setIsOpen(true);
+  };
+
   const closeDrawer = () => {
     stopSpeech();
     setIsAudioPlaying(false);
     setPlayingExIdx(null);
     setShowSuggestions(false);
+    userMovedWindowRef.current = false;
     setIsOpen(false);
   };
 
@@ -277,14 +357,11 @@ export default function QuickVocabDrawer({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         if (!showCariVocabFab) return;
         e.preventDefault();
-        setIsOpen((prev) => {
-          if (prev) {
-            stopSpeech();
-            setIsAudioPlaying(false);
-            setPlayingExIdx(null);
-          }
-          return !prev;
-        });
+        if (isOpen) {
+          closeDrawer();
+        } else {
+          openDrawerFromAnchor();
+        }
         return;
       }
 
@@ -295,7 +372,7 @@ export default function QuickVocabDrawer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showCariVocabFab, isOpen]);
+  }, [showCariVocabFab, isOpen, fabPos, activeTab]);
 
   // Refresh recent history and auto-focus search input when opening
   useEffect(() => {
@@ -500,7 +577,7 @@ export default function QuickVocabDrawer({
     const onQuickLookup = (e) => {
       const targetWord = String(e.detail?.word || "").trim().toLowerCase();
       if (!targetWord) return;
-      setIsOpen(true);
+      openDrawerFromAnchor(e.detail?.anchorRect || null);
       handleLookupRef.current?.(targetWord);
     };
     window.addEventListener("ranglish_quick_vocab_lookup", onQuickLookup);
@@ -689,6 +766,7 @@ export default function QuickVocabDrawer({
     if (e.target.closest("button")) return;
     if (!winRef.current) return;
     const rect = winRef.current.getBoundingClientRect();
+    userMovedWindowRef.current = true;
     winDragRef.current = {
       active: true,
       startX: e.clientX,
@@ -737,11 +815,6 @@ export default function QuickVocabDrawer({
       winDragRef.current.height
     );
     setWinPos(finalPos);
-    try {
-      localStorage.setItem(WIN_POS_KEY, JSON.stringify(finalPos));
-    } catch {
-      // ignore storage quota errors
-    }
     winDragRef.current.active = false;
     setIsWinDragging(false);
   };
@@ -753,7 +826,8 @@ export default function QuickVocabDrawer({
       ? "fixed z-40 bottom-[152px] right-4 lg:bottom-24 lg:right-7"
       : "fixed z-40 bottom-24 right-4 lg:bottom-7 lg:right-7";
 
-  const effectiveWinPos = winPos || getDefaultWindowPos();
+  const effectiveWinPos =
+    winPos || computeAnchoredWindowPos(anchorRectRef.current, 350, 340);
 
   const drawerContent =
     isOpen && typeof document !== "undefined"
@@ -765,6 +839,7 @@ export default function QuickVocabDrawer({
             style={{
               left: `${effectiveWinPos.x}px`,
               top: `${effectiveWinPos.y}px`,
+              transformOrigin: winTransformOrigin,
               isolation: "isolate",
             }}
             className={`fixed z-[9995] w-[calc(100vw-24px)] max-w-[340px] sm:max-w-[360px] max-h-[78vh] theme-bg-card border-2 border-[#5842f5]/35 rounded-3xl shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)] ring-1 ring-black/10 flex flex-col overflow-hidden ${
@@ -1225,8 +1300,12 @@ export default function QuickVocabDrawer({
 
           {showCariVocabFab && (
             <button
+              ref={cariVocabBtnRef}
               type="button"
-              onClick={() => handleFabClick(() => setIsOpen(true))}
+              onClick={(e) => {
+                const btnRect = e.currentTarget.getBoundingClientRect();
+                handleFabClick(() => openDrawerFromAnchor(btnRect));
+              }}
               title="Cari Vocab perkata (Ctrl+K) • Geser dock untuk pindah posisi"
               aria-label="Cari Vocab Cepat"
               className="h-10 sm:h-9 px-3 rounded-full bg-gradient-to-tr from-[#5842f5] via-indigo-600 to-sky-500 text-white shadow-md shadow-indigo-500/30 flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition cursor-pointer"
