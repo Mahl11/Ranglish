@@ -17,20 +17,48 @@ import {
 } from '../src/services/openrouter.js';
 import { fetchBidirectionalTranslation } from '../src/services/freeTranslator.js';
 import { formatNaturalChatMessage, sanitizeTextForSpeech } from '../src/utils/chatHelpers.js';
-import { buildCleanChatHistory } from '../src/services/chatService.js';
+import {
+  buildCleanChatHistory,
+  saveChatSession,
+  getChatSession,
+  replaceAllChatSessions,
+} from '../src/services/chatService.js';
 import {
   saveActiveQuizSession,
   getActiveQuizSession,
   clearActiveQuizSession,
+  recordPrepPractice,
+  recordCritiquePractice,
+  getPrepCompletedCount,
+  getCritiqueCompletedCount,
+  getPracticeProgress,
+  replacePracticeProgress,
 } from '../src/services/practiceStorage.js';
-import { mergePracticeObjects } from '../src/services/userSync.js';
+import {
+  mergePracticeObjects,
+  mergeVocabHistoryLists,
+  mergeFavoriteWordLists,
+  mergeVocabMasteryMaps,
+  mergeChatSessionMaps,
+  isSchemaMissingError,
+  classifySyncError,
+} from '../src/services/userSync.js';
 import {
   DEFAULT_MODELS,
   toggleFavoriteWord,
   recordVocabReviewResult,
   getVocabProgressStats,
   getVocabHistory,
+  getFavoriteWords,
+  getVocabMasteryMap,
+  replaceVocabFavorites,
+  replaceVocabMasteryMap,
+  saveSettings,
 } from '../src/services/storage.js';
+import { normalizePronounsToJaksel } from '../src/utils/pronounNormalizer.js';
+import { cleanExampleSentence } from '../src/utils/textClassifier.js';
+import { generateSentencePhonetics, VOCAB_MAP } from '../src/utils/sentenceTranslator.js';
+import { DICTIONARY, getInstantAnalysis } from '../src/services/instantEngine.js';
 import { generateDynamicRantauNote } from '../src/utils/rantauInsightGenerator.js';
 import {
   BGM_TRACKS,
@@ -403,6 +431,168 @@ test('Vocab Typo Canonicalization & Non-cliché Notes: atually -> actually dan c
     assert.equal(history[0].teks_asli, 'actually');
     assert.equal(history[0].word, 'actually');
     assert.equal(history[0].catatan, '');
+  } finally {
+    globalThis.localStorage = originalStorage;
+    globalThis.window = originalWindow;
+  }
+});
+
+test('Linguistic Guards: pronounNormalizer jaga kata baku, cleanExampleSentence jaga English, & copula bebas label grammar', () => {
+  const indoText = normalizePronounsToJaksel('Saya ketemu tamu di jamu mengaku perilaku sudoku otaku bangku');
+  assert.equal(indoText, 'gw ketemu tamu di jamu mengaku perilaku sudoku otaku bangku');
+
+  const enSample = cleanExampleSentence('We read a haiku and played sudoku.', 'haiku');
+  assert.equal(enSample, 'We read a haiku and played sudoku.');
+
+  assert.equal(/to be/i.test(VOCAB_MAP.am), false);
+  assert.equal(/to be/i.test(VOCAB_MAP.were), false);
+
+  const ph = generateSentencePhonetics('ghost darkness');
+  assert.equal(ph.includes('fost'), false);
+
+  assert.ok(getInstantAnalysis('fomo')?.arti);
+  assert.ok(getInstantAnalysis('jomo')?.arti);
+  assert.ok(getInstantAnalysis('as far as i know')?.arti);
+
+  assert.equal(isPoisonedFallbackEntry({ word: '__test_connection__', arti: 'connection' }), true);
+  assert.equal(isPoisonedFallbackEntry({ word: 'sticking around', arti: 'sticking around' }), true);
+  assert.equal(isPoisonedFallbackEntry({ word: 'hotel', arti: 'hotel' }), false);
+});
+
+test('Practice & Theme Integrity: skipped tidak menaikkan completed/streak & custom critique terpisah dari X/10', () => {
+  const originalStorage = globalThis.localStorage;
+  const originalWindow = globalThis.window;
+  const originalDoc = globalThis.document;
+  const store = new Map();
+  let toggledDark = null;
+  let dataTheme = null;
+
+  globalThis.window = globalThis;
+  globalThis.window.dispatchEvent = () => {};
+  globalThis.document = {
+    documentElement: {
+      setAttribute: (k, v) => { if (k === 'data-theme') dataTheme = v; },
+      classList: { toggle: (cls, val) => { if (cls === 'dark') toggledDark = val; } },
+    },
+  };
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+
+  try {
+    saveSettings({ theme: 'malam' });
+    assert.equal(dataTheme, 'malam');
+    assert.equal(toggledDark, true);
+
+    saveSettings({ theme: 'standar' });
+    assert.equal(toggledDark, false);
+
+    replacePracticeProgress({});
+    const afterSkip = recordPrepPractice('prep-1', { stance: 'agree', speakingRating: 'skipped' });
+    assert.equal(getPrepCompletedCount(afterSkip), 0);
+    assert.equal(afterSkip.streak, 0);
+
+    recordCritiquePractice('custom:my-movie', { tone: 'balanced', speakingRating: 'fluent' });
+    const pNow = getPracticeProgress();
+    assert.equal(getCritiqueCompletedCount(pNow), 0);
+  } finally {
+    globalThis.localStorage = originalStorage;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDoc;
+  }
+});
+
+test('Multi-User Cloud Sync: merge history, favorites, mastery, chats & detect PGRST205 schema error', () => {
+  const originalStorage = globalThis.localStorage;
+  const originalWindow = globalThis.window;
+  const store = new Map();
+  const dispatched = [];
+
+  globalThis.window = globalThis;
+  globalThis.window.dispatchEvent = (evt) => dispatched.push(evt);
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+
+  try {
+    // 1. Schema / Auth / Network error classification
+    assert.equal(isSchemaMissingError({ code: 'PGRST205', status: 404 }), true);
+    assert.equal(classifySyncError({ code: 'PGRST205', message: 'Could not find the table' }), 'SCHEMA_MISSING');
+    assert.equal(classifySyncError({ status: 401, message: 'JWT expired' }), 'AUTH_ERROR');
+    assert.equal(classifySyncError({ message: 'Failed to fetch' }), 'NETWORK_ERROR');
+
+    // 2. Vocab history merge preserves richer maknaFilosofis & sorts newest first
+    const mergedHist = mergeVocabHistoryLists(
+      [
+        {
+          teks_asli: 'Serendipity',
+          arti: 'keberuntungan tak terduga',
+          timestamp: '2026-12-10T10:00:00Z',
+          maknaFilosofis: 'Menemukan hal indah saat mencari hal lain.',
+        },
+        { teks_asli: 'grit', arti: 'ketabahan', timestamp: '2026-12-12T10:00:00Z' },
+      ],
+      [
+        {
+          teks_asli: 'serendipity',
+          arti: 'kebetulan yang menyenangkan',
+          timestamp: '2026-12-11T10:00:00Z',
+          catatan: 'Dipakai saat hal bagus terjadi spontan.',
+        },
+      ]
+    );
+    assert.equal(mergedHist.length, 2);
+    assert.equal(mergedHist[0].teks_asli, 'grit');
+    assert.equal(mergedHist[1].arti, 'kebetulan yang menyenangkan');
+    assert.equal(mergedHist[1].maknaFilosofis, 'Menemukan hal indah saat mencari hal lain.');
+    assert.equal(mergedHist[1].catatan, 'Dipakai saat hal bagus terjadi spontan.');
+
+    // 3. Favorites + SRS mastery merge
+    const favs = mergeFavoriteWordLists(['Grit ', 'resilience'], ['grit', 'Focus']);
+    assert.deepEqual(favs, ['grit', 'resilience', 'focus']);
+
+    const mastery = mergeVocabMasteryMaps(
+      { grit: { status: 'learning', reviewCount: 1, lastReviewedAt: '2026-12-10T00:00:00Z' } },
+      { grit: { status: 'mastered', reviewCount: 2, lastReviewedAt: '2026-12-12T00:00:00Z' } }
+    );
+    assert.equal(mastery.grit.status, 'mastered');
+    assert.equal(mastery.grit.reviewCount, 2);
+
+    // 4. Kak Maya chat merge filters fallback errors & sorts chronologically
+    const mergedChats = mergeChatSessionMaps(
+      {
+        maya: [
+          { id: 'u2', sender: 'user', text: 'I am fine', timestamp: '2026-12-12T08:01:00Z' },
+          { id: 'err1', sender: 'bot', text: 'busy', isFallbackError: true, timestamp: '2026-12-12T08:02:00Z' },
+        ],
+      },
+      {
+        maya: [
+          { id: 'b1', sender: 'bot', text: 'Hey! How is your day?', timestamp: '2026-12-12T08:00:00Z' },
+        ],
+      }
+    );
+    assert.equal(mergedChats.maya.length, 2);
+    assert.equal(mergedChats.maya[0].id, 'b1');
+    assert.equal(mergedChats.maya[1].id, 'u2');
+
+    // 5. Local persistence round-trip with cloud_sync markers
+    replaceVocabFavorites(favs, 'cloud_sync');
+    replaceVocabMasteryMap(mastery, 'cloud_sync');
+    replaceAllChatSessions(mergedChats, 'cloud_sync');
+    assert.deepEqual(getFavoriteWords(), ['grit', 'resilience', 'focus']);
+    assert.equal(getVocabMasteryMap().grit.status, 'mastered');
+    assert.equal(getChatSession('maya').length, 2);
+
+    saveChatSession('maya', [...mergedChats.maya, { id: 'u3', sender: 'user', text: 'Great!', timestamp: '2026-12-12T08:03:00Z' }]);
+    assert.equal(getChatSession('maya').length, 3);
+    assert.ok(dispatched.some((e) => e?.detail?.source === 'cloud_sync'));
   } finally {
     globalThis.localStorage = originalStorage;
     globalThis.window = originalWindow;
